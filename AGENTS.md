@@ -3,62 +3,82 @@
 This file contains essential information to help agents navigate and work effectively in this repository.
 
 ## Project Overview
-This is a Go-based backend application with a Vue.js frontend, using Docker for deployment. The backend handles file management with user authentication, sharing, and database operations.
+A Go (gin) backend with a Vue 3 + TypeScript frontend, deployed with Docker. The backend handles file management with user authentication, sharing, and database operations. The repo is flat: Go code and the Vue app both live at the repository root.
 
 ## Development Commands
 - `make up-d` - Start the development environment with docker compose
-- `make up-d-build` - Start with build (rebuilds images)
-- `make down` - Stop the development environment  
-- `make run` - Run the Go backend directly without Docker
+- `make up-d-build` - Start with build (rebuilds images; uses `Dockerfile.local` and the `live-dev` stage by default)
+- `make down` - Stop the development environment
+- `make run` - Run the Go backend directly without Docker (`go run .`)
 - `make lint` - Run linter (golangci-lint)
 - `make build-api` - Build the Go API binary
+- `make build-api-prod` - Build the Go API binary with the `prod` tag (embeds the built frontend)
 - `make build-ui` - Build the frontend
+- `make build-image` - Build the frontend, then the production Docker image (`binary141/personal:avenue`)
+- `make reshard-blobs` / `make reshard-blobs-dry-run` - Run `cmd/reshard-blobs` to re-lay out stored blobs under `UPLOAD_DIR` (dry run only reports)
 
 ## Environment Variables
+Defaults below are the ones in code. `README.md` has the full table with descriptions.
+
 ### Backend
-- `APP_ENV` - Set to "dev" for debug mode and non-secure cookies, "production" otherwise
-- `UPLOAD_DIR` - Directory where uploaded files are stored (default: ./avenuectl/temp/)
-- `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` - Database connection
-- `ROOT_USER_EMAIL`, `ROOT_USER_PASSWORD` - Admin account credentials
-- `MAX_FILE_BYTE_SIZE` - Maximum upload size per file (default: 200MB)
+- `APP_ENV` - `production` (default) or anything else (e.g. `dev`) for debug mode and non-secure cookies
+- `LOG_LEVEL` - `debug` (default), `info`, `warn`, `error`
+- `COOKIE_DOMAIN` - `Domain` attribute for session cookies (default: unset)
+- `UPLOAD_DIR` - Directory where uploaded files are stored (default: `./avenuectl/temp/`)
+- `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` - Database connection (defaults: `localhost`, `5432`, `user`, `secret`, `avenue`)
+- `ROOT_USER_EMAIL`, `ROOT_USER_PASSWORD` - Admin account credentials (defaults: `root@gmail.com`, `password`)
+- `ROOT_USER_RESET` - `true` resets the root user's password to `ROOT_USER_PASSWORD` on boot (default: unset)
+- `MAX_FILE_BYTE_SIZE` - Maximum upload size per file (default: 209715200, 200 MiB)
+- `UPLOAD_CHUNK_SIZE` - Chunk size in bytes advertised to clients for chunked uploads (default: 16777216, 16 MiB)
 - `REGISTRATION_ENABLED` - Enable public self-registration (default: false)
 - `ALLOWED_ORIGINS` - Comma separated CORS origins (empty disables CORS)
 - `PUBLIC_BASE_URL` - Trusted base URL for emailed reset/invite links (falls back to the first `ALLOWED_ORIGINS` entry)
-- `ENABLE_FILE_SHARING`, `ENABLE_FOLDER_SHARING` - Enable share links for files/folders
+- `ENABLE_FILE_SHARING`, `ENABLE_FOLDER_SHARING` - Enable share links for files/folders (default: false)
+- `SES_FROM`, `AWS_REGION` (plus standard AWS credentials) - Outbound email via SES; `SES_FROM` is required to send
+- `GLOBAL_EMAIL_TO` - Overrides the `To` address of every outbound email (staging aid)
+- `TRASH_RETENTION` (`720h`), `TRASH_SWEEP_INTERVAL` (`5m`), `SESSION_SWEEP_INTERVAL` (`1h`), `UPLOAD_SESSION_RETENTION` (`48h`), `UPLOAD_SESSION_SWEEP_INTERVAL` (`1h`) - Sweeper settings (Go durations)
 
 ### Frontend
 - `VITE_APP_API_URL` - API URL (default: http://localhost:8080/)
 
 ## Project Structure
-- `backend/` - Go source code
-- `frontend/` - Vue.js frontend 
+Go module `avenue/backend`, rooted at the repository root:
+- `main.go` - Entry point; sets up database, migrations, handlers, sweepers, and server
+- `handlers/` - gin HTTP handlers and route registration (`http.go`)
+- `db/` - Database connection, SQL migrations, and model/query functions
+- `shared/` - Shared utilities, env helpers, and constants
+- `sdk/` - Typed Go client for the HTTP API (used by `api-tests/`)
+- `sweeper/` - Background workers (trash, sessions, upload sessions)
+- `email/` - Outbound email (AWS SES)
+- `logger/` - slog-based logger
+- `cmd/reshard-blobs/` - Maintenance CLI for re-sharding stored blobs
+- `src/`, `public/`, `index.html`, `vite.config.ts` - Vue 3 frontend (Vite)
 - `api-tests/` - Integration tests for backend API
-- `docker-compose.yml` - Development environment setup
-- `Dockerfile` - Build configuration
+- `docker-compose.yml`, `Dockerfile`, `Dockerfile.local` - Dev/prod environments (`Dockerfile.local` has the `live-dev` hot-reload stage)
 
 ## Key Endpoints
-- `/login`, `/register`, `/logout` - Authentication endpoints
-- `/files`, `/folders` - File management endpoints  
-- `/users` - User management endpoints
+Defined in `handlers/http.go`. Public (no session): `/ping`, `/login`, `/login-mobile`, `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, and share links under `/api/share/:token` and `/api/share/folder/:token/...`.
+
+Authenticated, under `/v1`:
+- `/v1/file`, `/v1/file/:fileID`, `/v1/files/...` (zip, bulk-delete/restore/move) - Files
+- `/v1/upload/...` - Chunked upload sessions
+- `/v1/folder`, `/v1/folder/list/:folderID` - Folders
+- `/v1/trash` - Trash list/empty
+- `/v1/file/:fileID/share`, `/v1/folder/:folderID/share`, `/v1/shares`, `/v1/*/user-shares`, `/v1/shared-with-me` - Sharing
+- `/v1/users`, `/v1/user/...`, `/v1/logout`, `/v1/dashboard` - Users, sessions, dashboard
 
 ## Testing
-- Run all API tests: `go test ./api-tests/...`
-- Run specific test (e.g. auth): `go test -v ./api-tests/auth_test.go`
-- Use the docker-compose environment for integration testing
+- Unit tests: `go test ./...` (no database or server needed; `api-tests` skips itself when no server is reachable)
+- API tests need a running server: `docker compose up -d`, then `go test ./api-tests/...`
+- Run one API test: `go test -v -run TestName ./api-tests/` (a single file such as `auth_test.go` will not compile without the shared helpers)
 
 ## Build Process
-- Backend built with Go (1.26.1)
+- Backend built with Go; the version is set by the `go` directive in `go.mod` (source of truth). `Dockerfile` and `Dockerfile.local` take it from `ARG GO_VERSION`, keep it in sync
 - Frontend built with Vite + Vue 3
 - Production build uses "prod" build tag in Go
 
-## Special Considerations  
+## Special Considerations
 - The application requires an active PostgreSQL database to run
 - File uploads are stored in the directory specified by `UPLOAD_DIR`
 - The root admin user is created on first boot or can be reset with `ROOT_USER_RESET=true`
 - Docker volumes are used for persistent storage of uploads and database data
-
-## Key Files
-- `main.go` - Entry point; sets up database, migrations, handlers, and server
-- `handlers/` - HTTP endpoint handlers for API routes
-- `db/` - Database connection, migrations, and model definitions
-- `shared/` - Shared utilities and configuration helpers

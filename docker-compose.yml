@@ -1,9 +1,9 @@
 services:
   backend:
-    # Build from source only if BACKEND_TARGET is set to a build target
+    # Dockerfile.local has the live-dev stage (air hot reload); set DOCKERFILE=Dockerfile and BACKEND_TARGET=final for a prod-like build
     build:
       context: ./
-      dockerfile: "${DOCKERFILE:-Dockerfile}"
+      dockerfile: "${DOCKERFILE:-Dockerfile.local}"
       target: "${BACKEND_TARGET:-live-dev}"  # defaults to live-dev
     # Pull/run prebuilt image if BACKEND_TARGET is 'image' or not set
     image: "${BACKEND_IMAGE:-binary141/avenue:latest}"
@@ -17,16 +17,13 @@ services:
     depends_on:
       - postgres
     environment:
-      # 1GiB
-      # MAX_FILE_BYTE_SIZE: 1073741824
+      # 20GiB
+      MAX_FILE_BYTE_SIZE: "21474836480"
+      PUID: "1000"
+      PGID: "1000"
 
-      # 20Gib
-      MAX_FILE_BYTE_SIZE: 21474836480
-      PUID: 1000
-      PGID: 1000
-
-      ENABLE_FOLDER_SHARING: true
-      ENABLE_FILE_SHARING: true
+      ENABLE_FOLDER_SHARING: "true"
+      ENABLE_FILE_SHARING: "true"
       UPLOAD_DIR: "/avenue/uploads"
       REGISTRATION_ENABLED: "true"
       APP_ENV: "dev"
@@ -57,7 +54,7 @@ services:
       POSTGRES_USER: user
       POSTGRES_DB: avenue
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
 volumes:
   upload-data:

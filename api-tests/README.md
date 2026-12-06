@@ -10,7 +10,7 @@ calling handler/db functions directly in-process.
 Bring up a server to test against:
 
 ```sh
-docker-compose up -d
+docker compose up -d
 ```
 
 Then run the tests:
@@ -25,13 +25,22 @@ environments without a server up.
 
 ## What's covered
 
-- **auth_test.go** — login/logout, bad password rejection, the dashboard
-  endpoint.
-- **folder_test.go** — folder create/rename/trash/restore lifecycle, and
-  that the listing endpoint sorts by name by default.
-- **file_test.go** — file upload/rename/trash/restore lifecycle.
-- **bulk_test.go** — bulk delete + bulk restore of a folder and a file
-  together.
+- **auth_test.go**, **users_auth_test.go** - login/logout, bad credentials,
+  dashboard, registration, profile, password, sessions, admin user management.
+- **folder_test.go** - folder create/rename/trash/restore lifecycle, default
+  name sorting of listings.
+- **file_test.go**, **files_extra_test.go** - file upload/rename/move/trash/
+  restore/purge, search, zip download, and edge cases.
+- **bulk_test.go** - bulk delete + bulk restore of a folder and a file together.
+- **upload_session_test.go**, **upload_session_extra_test.go** - chunked upload
+  sessions (init, chunk, status, complete, cancel).
+- **link_share_test.go** - public share links for files and folders.
+- **user_share_test.go** - user-to-user shares and shared-with-me.
+- **core_test.go**, **helpers_test.go** - shared helpers and core API checks
+  (not runnable on their own).
+
+Run a single test with `go test -v -run TestName ./api-tests/`; single files
+don't compile without the shared helpers.
 
 Each test creates its own randomly-named folders/files (`uniqueName(...)`)
 and cleans up after itself (trash + permanently purge), so tests are safe to

@@ -255,8 +255,8 @@ func ListTrashedFiles(userID string) ([]sdk.File, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.created_by = $1::BIGINT AND f.deleted_at IS NOT NULL
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
-		ORDER BY f.deleted_at DESC
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
+		ORDER BY f.deleted_at DESC, f.id DESC
 	`, userID)
 	if err != nil {
 		return nil, err
@@ -285,7 +285,7 @@ func CountTrashedFiles(userID string) (int, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.created_by = $1::BIGINT AND f.deleted_at IS NOT NULL
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, userID).Scan(&count)
 	return count, err
 }
@@ -301,7 +301,7 @@ func ListExpiredTrashedFiles(cutoff time.Time) ([]sdk.File, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.deleted_at IS NOT NULL AND f.deleted_at < $1
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, cutoff)
 	if err != nil {
 		return nil, err

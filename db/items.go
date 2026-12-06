@@ -2,9 +2,40 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 
 	"avenue/backend/sdk"
 )
+
+var (
+	folderItemSortColumns  = map[string]struct{}{"name": {}, "file_size": {}, "created_at": {}}
+	trashedItemSortColumns = map[string]struct{}{"name": {}, "file_size": {}, "deleted_at": {}}
+)
+
+// orderByClause validates sortBy against allowed and sortDir, returning
+// "col DIR". ORDER BY can't be parameterized, so the db layer whitelists
+// instead of trusting callers.
+func orderByClause(sortBy string, allowed map[string]struct{}, sortDir sdk.SortDirection) (string, error) {
+	if _, ok := allowed[sortBy]; !ok {
+		return "", fmt.Errorf("invalid sort column '%s'", sortBy)
+	}
+	dir, err := sqlSortDirection(sortDir)
+	if err != nil {
+		return "", err
+	}
+	return sortBy + " " + dir, nil
+}
+
+// sqlSortDirection maps a sdk.SortDirection to its SQL keyword.
+func sqlSortDirection(sortDir sdk.SortDirection) (string, error) {
+	switch sortDir {
+	case sdk.SortAsc:
+		return "ASC", nil
+	case sdk.SortDesc:
+		return "DESC", nil
+	}
+	return "", fmt.Errorf("invalid sort direction '%s'", sortDir)
+}
 
 // scanFolderItems reads the rows produced by ListFolderItems/ListTrashedItems
 // — both select the same column shape (item_type, id, uuid, name, extension,
@@ -52,7 +83,11 @@ func scanFolderItems(rows *sql.Rows) ([]sdk.FolderItem, error) {
 // result to just sdk.FolderItemTypeFolder or sdk.FolderItemTypeFile; an
 // empty string returns both, unioned as before.
 func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection, limit, offset int, itemType string) ([]sdk.FolderItem, error) {
-	orderBy := " ORDER BY (CASE WHEN item_type = 'folder' THEN 0 ELSE 1 END), " + sortBy + " " + string(sortDir) + ", uuid ASC"
+	sortClause, err := orderByClause(sortBy, folderItemSortColumns, sortDir)
+	if err != nil {
+		return nil, fmt.Errorf("unable to list folder items: %w", err)
+	}
+	orderBy := " ORDER BY (CASE WHEN item_type = 'folder' THEN 0 ELSE 1 END), " + sortClause + ", uuid ASC"
 	includeFolders := itemType == "" || itemType == sdk.FolderItemTypeFolder
 	includeFiles := itemType == "" || itemType == sdk.FolderItemTypeFile
 
@@ -122,8 +157,15 @@ func combineQueries(includeFolders, includeFiles bool, folderQuery, fileQuery st
 // validated by the caller to be one of "name", "file_size", or
 // "deleted_at".
 func ListTrashedItems(userID, sortBy string, sortDir sdk.SortDirection, limit, offset int) ([]sdk.FolderItem, error) {
-	orderBy := " ORDER BY " + sortBy + " " + string(sortDir) + ", uuid ASC LIMIT $2 OFFSET $3"
+	sortClause, err := orderByClause(sortBy, trashedItemSortColumns, sortDir)
+	if err != nil {
+		return nil, fmt.Errorf("unable to list trashed items: %w", err)
+	}
+	orderBy := " ORDER BY " + sortClause + ", uuid ASC LIMIT $2 OFFSET $3"
 
+	// Folders and files live in different tables, so they are selected in
+	// separate UNION ALL branches (disjoint, hence no dedup needed) with the
+	// same column shape and then sorted and paginated together.
 	rows, err := DB.Query(`
 		SELECT * FROM (
 			SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
@@ -132,7 +174,7 @@ func ListTrashedItems(userID, sortBy string, sortDir sdk.SortDirection, limit, o
 			FROM folders f
 			LEFT JOIN folders p ON p.id = f.parent_id
 			WHERE f.owner_id = $1::BIGINT AND f.deleted_at IS NOT NULL
-			  AND (p.id IS NULL OR p.deleted_at IS NULL)
+			  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 
 			UNION ALL
 
@@ -142,7 +184,7 @@ func ListTrashedItems(userID, sortBy string, sortDir sdk.SortDirection, limit, o
 			FROM files fi
 			LEFT JOIN folders p ON p.id = fi.parent_id
 			WHERE fi.created_by = $1::BIGINT AND fi.deleted_at IS NOT NULL
-			  AND (p.id IS NULL OR p.deleted_at IS NULL)
+			  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 		) combined
 	`+orderBy, userID, limit, offset)
 	if err != nil {

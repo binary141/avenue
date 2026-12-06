@@ -48,7 +48,7 @@ func GetShareFolderLink(token string) (sdk.ShareFolderLink, error) {
 		FROM share_folder_links sl
 		JOIN folders fo ON fo.id = sl.folder_id
 		WHERE sl.token = $1
-		  AND (sl.expires_at IS NULL OR sl.expires_at > now())
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
 	`, token).Scan(
 		&link.ID, &link.Token, &link.FolderIntID, &link.FolderUUID, &link.FolderName,
 		&link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.AllowUpload, &link.MaxFileSize, &link.LastAccessed,
@@ -71,8 +71,8 @@ func ListShareFoldersByFolder(folderUUID, createdBy string) ([]sdk.ShareFolderLi
 		FROM share_folder_links sl
 		JOIN folders fo ON fo.id = sl.folder_id
 		WHERE fo.uuid = $1 AND sl.created_by = $2::BIGINT
-		  AND (sl.expires_at IS NULL OR sl.expires_at > now())
-		ORDER BY sl.created_at DESC
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
+		ORDER BY sl.created_at DESC, sl.id DESC
 	`, folderUUID, createdBy)
 	if err != nil {
 		return nil, err
@@ -101,8 +101,8 @@ func ListShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, error) {
 		FROM share_folder_links sl
 		LEFT JOIN folders fo ON fo.id = sl.folder_id
 		WHERE sl.created_by = $1::BIGINT
-		  AND (sl.expires_at IS NULL OR sl.expires_at > now())
-		ORDER BY sl.created_at DESC
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
+		ORDER BY sl.created_at DESC, sl.id DESC
 	`, createdBy)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func ListExpiredShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, err
 		LEFT JOIN folders fo ON fo.id = sl.folder_id
 		WHERE sl.created_by = $1::BIGINT
 		  AND sl.expires_at IS NOT NULL AND sl.expires_at <= now()
-		ORDER BY sl.expires_at DESC
+		ORDER BY sl.expires_at DESC, sl.id DESC
 	`, createdBy)
 	if err != nil {
 		return nil, err

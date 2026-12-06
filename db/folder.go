@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"avenue/backend/sdk"
@@ -509,7 +510,7 @@ func ListExpiredTrashedFolders(cutoff time.Time) ([]sdk.Folder, error) {
 		FROM folders f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.deleted_at IS NOT NULL AND f.deleted_at < $1
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, cutoff)
 	if err != nil {
 		return nil, err
@@ -537,8 +538,8 @@ func ListTrashedFolders(ownerID string) ([]sdk.Folder, error) {
 		FROM folders f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.owner_id = $1::BIGINT AND f.deleted_at IS NOT NULL
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
-		ORDER BY f.deleted_at DESC
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
+		ORDER BY f.deleted_at DESC, f.id DESC
 	`, ownerID)
 	if err != nil {
 		return nil, err
@@ -565,24 +566,27 @@ func CountTrashedFolders(ownerID string) (int, error) {
 		FROM folders f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.owner_id = $1::BIGINT AND f.deleted_at IS NOT NULL
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, ownerID).Scan(&count)
 	return count, err
 }
 
 // ListChildFolder lists the child folders of parentID that userID can see,
-// ordered by name.
-// sortDir is interpolated directly into the query since placeholders can't
-// parameterize ORDER BY; it's a typed sdk.SortDirection so callers can't pass
-// arbitrary strings.
+// ordered by name, then id so pagination is stable. sortDir is validated and
+// mapped to a SQL keyword since placeholders can't parameterize ORDER BY.
 func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, offset int) ([]sdk.Folder, error) {
+	dir, err := sqlSortDirection(sortDir)
+	if err != nil {
+		return nil, fmt.Errorf("unable to list child folders of '%s': %w", parentID, err)
+	}
+
 	query := `
 		SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
-			  AND deleted_at IS NULL ORDER BY name ` + string(sortDir) + ` LIMIT $3 OFFSET $4`
+			  AND deleted_at IS NULL ORDER BY name ` + dir + `, id LIMIT $3 OFFSET $4`
 	args := []any{parentID, userID, limit, offset}
 	if parentID == "" || parentID == rootFolderID {
-		query = `SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name ` + string(sortDir) + ` LIMIT $2 OFFSET $3`
+		query = `SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name ` + dir + `, id LIMIT $2 OFFSET $3`
 		args = []any{userID, limit, offset}
 	}
 	rows, err := DB.Query(query, args...)

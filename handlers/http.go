@@ -25,11 +25,14 @@ type Server struct {
 	fs     afero.Fs
 }
 
+// authHeader carries the session token for non-browser clients.
+const authHeader = "Authorization"
+
 var (
-	AUTHHEADER   = "Authorization"
-	APPENV       = shared.GetEnv("APP_ENV", "production")
 	COOKIEDOMAIN = shared.GetEnv("COOKIE_DOMAIN", "")
-	COOKIESECURE = APPENV == "production"
+	// COOKIESECURE is true only when APP_ENV=production (the default), so
+	// cookies are not sent over plain http in dev.
+	COOKIESECURE = shared.IsProduction()
 )
 
 // corsMaxAge is how long browsers may cache a CORS preflight response.
@@ -63,7 +66,7 @@ func (s *Server) FS() afero.Fs {
 }
 
 func SetupServer() Server {
-	prod := APPENV == "production"
+	prod := shared.IsProduction()
 	if prod {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -73,7 +76,7 @@ func SetupServer() Server {
 	// trusts X-Forwarded-For from any peer listed here. Trust none unless
 	// TRUSTED_PROXIES (comma separated IPs/CIDRs of the reverse proxy) says
 	// otherwise, so a client can't spoof its address.
-	if err := r.SetTrustedProxies(trustedProxies()); err != nil {
+	if err := r.SetTrustedProxies(shared.GetEnvList(shared.ENVTRUSTEDPROXIES)); err != nil {
 		logger.Errorf("invalid TRUSTED_PROXIES, trusting no proxies: %v", err)
 		_ = r.SetTrustedProxies(nil)
 	}
@@ -88,19 +91,6 @@ func SetupServer() Server {
 		fs:     jailedFs,
 		router: r,
 	}
-}
-
-// trustedProxies parses the comma separated TRUSTED_PROXIES env var. Empty
-// means no proxy is trusted (a non-nil empty slice: nil would mean "trust
-// all" to gin).
-func trustedProxies() []string {
-	proxies := []string{}
-	for _, p := range strings.Split(shared.GetEnv("TRUSTED_PROXIES", ""), ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			proxies = append(proxies, p)
-		}
-	}
-	return proxies
 }
 
 // ServeUI serves the embedded frontend, returning an error if the embedded
@@ -170,7 +160,7 @@ func requestSessionToken(c *gin.Context, allowQueryToken bool) (string, bool) {
 		queryToken = c.Query("token")
 	}
 
-	if token, ok := extractSessionToken(c.GetHeader(AUTHHEADER), queryToken); ok {
+	if token, ok := extractSessionToken(c.GetHeader(authHeader), queryToken); ok {
 		return token, true
 	}
 
@@ -241,7 +231,7 @@ func (s *Server) sessionCheckAllowQueryToken(c *gin.Context) {
 func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 	token, ok := requestSessionToken(c, allowQueryToken)
 	if !ok {
-		if c.GetHeader(AUTHHEADER) != "" {
+		if c.GetHeader(authHeader) != "" {
 			logger.Warnf("sessionCheck: malformed Authorization header")
 		}
 		c.AbortWithStatus(http.StatusUnauthorized)
@@ -304,21 +294,8 @@ func (s *Server) folderSharingRequired(c *gin.Context) {
 	c.Next()
 }
 
-// allowedOrigins parses the comma separated ALLOWED_ORIGINS env var, dropping
-// blank entries.
-func allowedOrigins() []string {
-	raw := strings.Split(shared.GetEnv("ALLOWED_ORIGINS", ""), ",")
-	origins := make([]string, 0, len(raw))
-	for _, o := range raw {
-		if o = strings.TrimSpace(o); o != "" {
-			origins = append(origins, o)
-		}
-	}
-	return origins
-}
-
 func (s *Server) SetupRoutes() {
-	originsList := allowedOrigins()
+	originsList := shared.GetEnvList(shared.ENVALLOWEDORIGINS)
 
 	c := cors.Config{
 		AllowOrigins: originsList,

@@ -2,7 +2,9 @@ package email
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"avenue/backend/shared"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -10,6 +12,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 )
+
+// sesTimeout bounds each AWS call so a stalled connection can't hang a
+// request or goroutine forever.
+const sesTimeout = 15 * time.Second
 
 // SESSender sends emails via AWS Simple Email Service (SES v2).
 type SESSender struct {
@@ -25,10 +31,13 @@ type SESSender struct {
 func NewSESSender() (*SESSender, error) {
 	from := shared.GetEnv("SES_FROM", "")
 	if from == "" {
-		return nil, fmt.Errorf("email: SES_FROM is not set")
+		return nil, errors.New("email: SES_FROM is not set")
 	}
 
-	cfg, err := config.LoadDefaultConfig(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), sesTimeout)
+	defer cancel()
+
+	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("email: failed to load AWS config: %w", err)
 	}
@@ -63,6 +72,11 @@ func (s *SESSender) Send(msg Message) error {
 		},
 	}
 
-	_, err := s.client.SendEmail(context.Background(), input)
-	return err
+	ctx, cancel := context.WithTimeout(context.Background(), sesTimeout)
+	defer cancel()
+
+	if _, err := s.client.SendEmail(ctx, input); err != nil {
+		return fmt.Errorf("email: unable to send '%s' to '%s' via SES: %w", msg.Subject, msg.To, err)
+	}
+	return nil
 }

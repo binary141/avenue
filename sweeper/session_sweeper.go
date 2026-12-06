@@ -3,6 +3,8 @@
 package sweeper
 
 import (
+	"time"
+
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/shared"
@@ -10,7 +12,7 @@ import (
 
 const (
 	sessionSweepIntervalEnvKey  = "SESSION_SWEEP_INTERVAL"
-	defaultSessionSweepInterval = "1h"
+	defaultSessionSweepInterval = time.Hour
 )
 
 // StartSessionSweeper launches a background goroutine that deletes expired

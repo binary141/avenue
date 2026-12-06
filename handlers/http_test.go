@@ -133,7 +133,7 @@ func TestRequestSessionToken(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestContext(http.MethodGet, tt.target, nil)
 			if tt.header != "" {
-				c.Request.Header.Set(AUTHHEADER, tt.header)
+				c.Request.Header.Set(authHeader, tt.header)
 			}
 			if tt.cookie != nil {
 				c.Request.AddCookie(tt.cookie)
@@ -175,7 +175,7 @@ func TestSessionCheckRejectsWithoutCredentials(t *testing.T) {
 
 			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
 			if tt.header != "" {
-				req.Header.Set(AUTHHEADER, tt.header)
+				req.Header.Set(authHeader, tt.header)
 			}
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)

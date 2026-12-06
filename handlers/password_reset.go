@@ -48,7 +48,7 @@ func publicBaseURL() (string, error) {
 	if base := strings.TrimRight(strings.TrimSpace(shared.GetEnv("PUBLIC_BASE_URL", "")), "/"); base != "" {
 		return base, nil
 	}
-	if origins := allowedOrigins(); len(origins) > 0 {
+	if origins := shared.GetEnvList(shared.ENVALLOWEDORIGINS); len(origins) > 0 {
 		return strings.TrimRight(origins[0], "/"), nil
 	}
 	return "", errPublicBaseURLNotConfigured

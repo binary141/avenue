@@ -18,9 +18,9 @@ import (
 
 const (
 	retentionEnvKey      = "TRASH_RETENTION"
-	defaultRetention     = "720h" // 30 days
+	defaultRetention     = 720 * time.Hour // 30 days
 	intervalEnvKey       = "TRASH_SWEEP_INTERVAL"
-	defaultSweepInterval = "5m"
+	defaultSweepInterval = 5 * time.Minute
 )
 
 // Retention returns the configured trash retention period — how long an

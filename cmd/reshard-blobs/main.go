@@ -151,12 +151,10 @@ func moveBlob(fs afero.Fs, oldPath, newPath string, dryRun bool) (string, error)
 	}
 
 	if _, err := io.Copy(io.MultiWriter(dst, hasher), src); err != nil {
-		_ = dst.Close()
-		_ = fs.Remove(newPath)
-		return "", err
+		return "", errors.Join(err, dst.Close(), removePartial(fs, newPath))
 	}
 	if err := dst.Close(); err != nil {
-		return "", err
+		return "", errors.Join(fmt.Errorf("unable to close %s: %w", newPath, err), removePartial(fs, newPath))
 	}
 
 	if err := fs.Remove(oldPath); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
@@ -179,4 +177,13 @@ func hashBlob(fs afero.Fs, path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// removePartial deletes a half-written destination blob so a failed move
+// doesn't leave a truncated copy behind. A missing file is not an error.
+func removePartial(fs afero.Fs, path string) error {
+	if err := fs.Remove(path); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
+		return fmt.Errorf("unable to remove partial blob %s: %w", path, err)
+	}
+	return nil
 }

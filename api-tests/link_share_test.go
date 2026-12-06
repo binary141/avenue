@@ -2,7 +2,6 @@ package apitests
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,56 +35,6 @@ func skipIfSharingDisabled(t *testing.T, what string, err error) {
 	}
 }
 
-// linkFile uploads a small file as alice and returns its id, trashing and
-// purging it again when the test ends.
-func linkFile(t *testing.T, client *sdk.Client, h http.Header, content string) sdk.File {
-	t.Helper()
-	file, err := client.UploadFileChunked(h, uniqueName("link")+".txt", strings.NewReader(content), int64(len(content)), "")
-	if err != nil {
-		t.Fatalf("upload file: %v", err)
-	}
-	cleanupFile(t, client, h, file.UUID)
-	return file
-}
-
-// linkFolder creates a folder as h, returning its id, and trashes and purges
-// it again when the test ends.
-func linkFolder(t *testing.T, client *sdk.Client, h http.Header, parent string) string {
-	t.Helper()
-	name := uniqueName("linkdir")
-	if err := client.CreateFolder(h, name, parent); err != nil {
-		t.Fatalf("CreateFolder: %v", err)
-	}
-	var items []sdk.FolderItem
-	if parent == "" {
-		items = listRoot(t, client, h)
-	} else {
-		contents, err := client.ListFolderContents(h, parent, sdk.ListOptions{Page: 1, Limit: 200})
-		if err != nil {
-			t.Fatalf("list parent: %v", err)
-		}
-		items = contents.Items
-	}
-	folder := findItem(items, "folder", name)
-	if folder == nil {
-		t.Fatalf("folder %q not found", name)
-	}
-	if parent == "" {
-		cleanupFolder(t, client, h, folder.UUID)
-	}
-	return folder.UUID
-}
-
-func readBody(t *testing.T, resp *http.Response) string {
-	t.Helper()
-	defer func() { _ = resp.Body.Close() }()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	return string(b)
-}
-
 func hasFileLink(links []sdk.ShareLinkWithFileName, token string) bool {
 	for _, l := range links {
 		if l.Token == token {
@@ -110,7 +59,7 @@ func TestFileLinkLifecycle(t *testing.T) {
 	alice, bob := a.h, b.h
 
 	const content = "public link content"
-	file := linkFile(t, client, alice, content)
+	file := mustUploadChunked(t, client, alice, uniqueName("link")+".txt", content, "")
 
 	link, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{})
 	skipIfSharingDisabled(t, "file sharing", err)
@@ -136,7 +85,7 @@ func TestFileLinkLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("anonymous download: %v", err)
 	}
-	if got := readBody(t, resp); got != content {
+	if got := string(readBody(t, resp)); got != content {
 		t.Errorf("downloaded %q, want %q", got, content)
 	}
 
@@ -187,7 +136,7 @@ func TestFileLinkOnlyOwnerMayCreateOrList(t *testing.T) {
 	client, a, b, c := sharedUsers(t)
 	alice, bob, carol := a.h, b.h, c.h
 
-	file := linkFile(t, client, alice, "private")
+	file := mustUploadChunked(t, client, alice, uniqueName("link")+".txt", "private", "")
 
 	_, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{})
 	skipIfSharingDisabled(t, "file sharing", err)
@@ -215,7 +164,7 @@ func TestFileLinkExpiry(t *testing.T) {
 	client, a, _, _ := sharedUsers(t)
 	alice := a.h
 
-	file := linkFile(t, client, alice, "expiring")
+	file := mustUploadChunked(t, client, alice, uniqueName("link")+".txt", "expiring", "")
 
 	// UTC: the timestamp columns carry no zone, so the server only compares
 	// correctly when the offset is already UTC.
@@ -231,12 +180,12 @@ func TestFileLinkExpiry(t *testing.T) {
 
 	// The server refuses to create a link that is already expired, so make
 	// one that runs out in a moment and wait for it to.
-	shortLived := time.Now().UTC().Add(linkLifetimeForExpiryTests)
+	shortLived := time.Now().UTC().Add(linkShortTTL)
 	dead, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{ExpiresAt: &shortLived})
 	if err != nil {
 		t.Fatalf("create short lived link: %v", err)
 	}
-	waitUntil(t, "the short lived link to expire", func() bool {
+	waitUntil(t, linkExpiryTimeout, linkExpiryPoll, "the short lived link to expire", func() bool {
 		_, err := client.GetShareLinkMeta(anon, dead.Token)
 		return err != nil
 	})
@@ -279,18 +228,14 @@ func TestFileLinkExpiry(t *testing.T) {
 	if _, err := client.GetShareLinkMeta(anon, short.Token); err != nil {
 		t.Fatalf("short link should work before it expires: %v", err)
 	}
-	deadline := time.Now().Add(linkExpiryTimeout)
-	for {
+	waitUntil(t, linkExpiryTimeout, linkExpiryPoll, "the short link to expire", func() bool {
 		_, err := client.GetShareLinkMeta(anon, short.Token)
-		if err != nil {
-			wantStatus(t, "meta after short link expires", err, http.StatusNotFound)
-			break
+		if err == nil {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for the short link to expire", linkExpiryTimeout)
-		}
-		time.Sleep(linkExpiryPoll)
-	}
+		wantStatus(t, "meta after short link expires", err, http.StatusNotFound)
+		return true
+	})
 }
 
 func TestFileLinkRequireLogin(t *testing.T) {
@@ -298,7 +243,7 @@ func TestFileLinkRequireLogin(t *testing.T) {
 	client, a, b, _ := sharedUsers(t)
 	alice, bob := a.h, b.h
 
-	file := linkFile(t, client, alice, "members only")
+	file := mustUploadChunked(t, client, alice, uniqueName("link")+".txt", "members only", "")
 
 	link, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{RequireLogin: true})
 	skipIfSharingDisabled(t, "file sharing", err)
@@ -321,7 +266,7 @@ func TestFileLinkRequireLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logged-in download: %v", err)
 	}
-	if got := readBody(t, resp); got != "members only" {
+	if got := string(readBody(t, resp)); got != "members only" {
 		t.Errorf("downloaded %q, want %q", got, "members only")
 	}
 
@@ -336,7 +281,7 @@ func TestFileLinkRevokedWhenFileTrashed(t *testing.T) {
 	client, a, _, _ := sharedUsers(t)
 	alice := a.h
 
-	file := linkFile(t, client, alice, "soon gone")
+	file := mustUploadChunked(t, client, alice, uniqueName("link")+".txt", "soon gone", "")
 	link, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{})
 	skipIfSharingDisabled(t, "file sharing", err)
 	if err != nil {
@@ -407,9 +352,9 @@ func newFolderLinkFixture(t *testing.T) *folderLinkFixture {
 		rootContent: "root file", subContent: "nested file",
 	}
 
-	f.folderID = linkFolder(t, client, f.alice, "")
-	f.subID = linkFolder(t, client, f.alice, f.folderID)
-	f.outsideFolderID = linkFolder(t, client, f.alice, "")
+	f.folderID = mustCreateFolder(t, client, f.alice, uniqueName("linkdir"), "")
+	f.subID = mustCreateFolder(t, client, f.alice, uniqueName("linkdir"), f.folderID)
+	f.outsideFolderID = mustCreateFolder(t, client, f.alice, uniqueName("linkdir"), "")
 
 	upload := func(name, content, parent string) sdk.File {
 		file, err := client.UploadFileChunked(f.alice, name, strings.NewReader(content), int64(len(content)), parent)
@@ -497,7 +442,7 @@ func TestFolderLinkBrowseAndDownload(t *testing.T) {
 		if err != nil {
 			t.Fatalf("download %s: %v", name, err)
 		}
-		if got := readBody(t, resp); got != file.want {
+		if got := string(readBody(t, resp)); got != file.want {
 			t.Errorf("%s = %q, want %q", name, got, file.want)
 		}
 	}
@@ -595,13 +540,13 @@ func TestFolderLinkExpiryAndLogin(t *testing.T) {
 	t.Parallel()
 	f := newFolderLinkFixture(t)
 
-	shortLived := time.Now().UTC().Add(linkLifetimeForExpiryTests)
+	shortLived := time.Now().UTC().Add(linkShortTTL)
 	dead, err := f.client.CreateFolderShareLink(f.alice, f.folderID, sdk.CreateShareLinkRequest{ExpiresAt: &shortLived})
 	skipIfSharingDisabled(t, "folder sharing", err)
 	if err != nil {
 		t.Fatalf("create short lived link: %v", err)
 	}
-	waitUntil(t, "the short lived folder link to expire", func() bool {
+	waitUntil(t, linkExpiryTimeout, linkExpiryPoll, "the short lived folder link to expire", func() bool {
 		_, err := f.client.GetSharedFolderContents(anon, dead.Token)
 		return err != nil
 	})
@@ -640,7 +585,7 @@ func TestFolderLinkExpiryAndLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logged-in download: %v", err)
 	}
-	if got := readBody(t, resp); got != f.rootContent {
+	if got := string(readBody(t, resp)); got != f.rootContent {
 		t.Errorf("downloaded %q, want %q", got, f.rootContent)
 	}
 }
@@ -718,7 +663,7 @@ func TestFolderLinkUpload(t *testing.T) {
 		if err != nil {
 			t.Fatalf("download uploaded file: %v", err)
 		}
-		if got := readBody(t, resp); got != "hello root" {
+		if got := string(readBody(t, resp)); got != "hello root" {
 			t.Errorf("uploaded content = %q, want %q", got, "hello root")
 		}
 	}

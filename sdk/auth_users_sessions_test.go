@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -175,10 +176,8 @@ func TestAuthUsersSessionsRequests(t *testing.T) {
 			if err := json.Unmarshal([]byte(tt.wantBody), &want); err != nil {
 				t.Fatalf("decode expected body: %v", err)
 			}
-			gotJSON, _ := json.Marshal(got)
-			wantJSON, _ := json.Marshal(want)
-			if string(gotJSON) != string(wantJSON) {
-				t.Errorf("body = %s, want %s", gotJSON, wantJSON)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("body = %v, want %v", got, want)
 			}
 		})
 	}

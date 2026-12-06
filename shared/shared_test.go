@@ -17,7 +17,11 @@ func TestCheckBlobRootWritable(t *testing.T) {
 		if err := CheckBlobRootWritable(fs); err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
-		if exists, _ := afero.Exists(fs, ".avenue-write-check"); exists {
+		exists, err := afero.Exists(fs, ".avenue-write-check")
+		if err != nil {
+			t.Fatalf("afero.Exists: %v", err)
+		}
+		if exists {
 			t.Error("probe file was not removed")
 		}
 	})
@@ -138,6 +142,7 @@ func TestGetEnv(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestGetEnvBool(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -165,6 +170,7 @@ func TestGetEnvBool(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestGetEnvInt64(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -190,6 +196,7 @@ func TestGetEnvInt64(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestGetEnvDuration(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -297,7 +304,11 @@ func TestEnsureBlobDir(t *testing.T) {
 		if err := EnsureBlobDir(fs, "abcd1234"); err != nil {
 			t.Fatalf("EnsureBlobDir: %v", err)
 		}
-		if ok, _ := afero.DirExists(fs, "/ab/cd"); !ok {
+		ok, err := afero.DirExists(fs, "/ab/cd")
+		if err != nil {
+			t.Fatalf("afero.DirExists: %v", err)
+		}
+		if !ok {
 			t.Error("/ab/cd was not created")
 		}
 	})

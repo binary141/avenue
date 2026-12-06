@@ -72,14 +72,7 @@ func TestSlidingWindowLimiterAllow(t *testing.T) {
 			t.Fatal("first attempt rejected")
 		}
 
-		deadline := time.Now().Add(expiryTimeout)
-		for time.Now().Before(deadline) {
-			if l.allow("k") {
-				return
-			}
-			time.Sleep(expiryPoll)
-		}
-		t.Errorf("key still rate limited %s after the %s window elapsed", expiryTimeout, expiryWindow)
+		eventually(t, expiryTimeout, expiryPoll, "the rate limit window to expire", func() bool { return l.allow("k") })
 	})
 }
 

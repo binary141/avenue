@@ -63,6 +63,7 @@ func TestSanitizeZipPath(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestTrustedProxies(t *testing.T) {
 	tests := []struct {
 		name string

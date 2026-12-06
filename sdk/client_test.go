@@ -279,7 +279,10 @@ func TestRequestSendsHeadersAndBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		gotCT = r.Header.Get("Content-Type")
-		b, _ := io.ReadAll(r.Body)
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
 		gotBody = string(b)
 		_, _ = io.WriteString(w, "{}")
 	}))
@@ -366,7 +369,10 @@ func TestRawRequest(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotCT = r.Header.Get("Content-Type")
 			gotAuth = r.Header.Get("Authorization")
-			b, _ := io.ReadAll(r.Body)
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read request body: %v", err)
+			}
 			gotBody = string(b)
 			_, _ = io.WriteString(w, "raw-bytes")
 		}))
@@ -378,7 +384,10 @@ func TestRawRequest(t *testing.T) {
 			t.Fatalf("rawRequest: %v", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		got, _ := io.ReadAll(resp.Body)
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read response body: %v", err)
+		}
 
 		if string(got) != "raw-bytes" {
 			t.Errorf("response body = %q, want raw-bytes", got)

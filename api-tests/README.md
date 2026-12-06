@@ -36,8 +36,8 @@ environments without a server up.
   sessions (init, chunk, status, complete, cancel).
 - **link_share_test.go** - public share links for files and folders.
 - **user_share_test.go** - user-to-user shares and shared-with-me.
-- **core_test.go**, **helpers_test.go** - shared helpers and core API checks
-  (not runnable on their own).
+- **core_test.go** - public/unauthenticated route checks and core API behavior.
+- **helpers_test.go** - shared helpers (`authedClient`, `uniqueName`, ...).
 
 Run a single test with `go test -v -run TestName ./api-tests/`; single files
 don't compile without the shared helpers.

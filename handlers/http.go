@@ -150,9 +150,12 @@ func requestSessionToken(c *gin.Context, allowQueryToken bool) (string, bool) {
 }
 
 // getAuthenticatedUserID extracts the user ID from a token without requiring
-// the session middleware. Returns (userID, true) if valid, (0, false) if not.
+// the session middleware. Only the Authorization header and session cookie are
+// honored, never the "token" query param, since this serves public share
+// routes where URLs are widely shared and logged. Returns (userID, true) if
+// valid, (0, false) if not.
 func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
-	token, ok := requestSessionToken(c, true)
+	token, ok := requestSessionToken(c, false)
 	if !ok {
 		return 0, false
 	}
@@ -164,7 +167,7 @@ func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
 }
 
 func (s *Server) isAuthenticated(c *gin.Context) bool {
-	token, ok := requestSessionToken(c, true)
+	token, ok := requestSessionToken(c, false)
 	if !ok {
 		return false
 	}
@@ -383,12 +386,12 @@ func (s *Server) SetupRoutes() {
 	// --- users routes --- //
 	securedRouterV1.POST("/logout", s.Logout)
 	securedRouterV1.GET("/user/profile", s.GetProfile)
-	securedRouterV1.GET("/users", s.GetUsers)
-	securedRouterV1.POST("/user", s.CreateUser) // todo might be able to remove this route and have the ui do some work
+	securedRouterV1.GET("/users", s.adminRequired, s.GetUsers)
+	securedRouterV1.POST("/user", s.adminRequired, s.CreateUser) // todo might be able to remove this route and have the ui do some work
 	securedRouterV1.PUT("/user/profile", s.UpdateProfile)
 	securedRouterV1.PATCH("/user/:userID", s.UpdateProfile)
 	securedRouterV1.PATCH("/user/password", s.UpdatePassword)
-	securedRouterV1.POST("/user/:userID/send-reset-email", s.AdminSendPasswordReset)
+	securedRouterV1.POST("/user/:userID/send-reset-email", s.adminRequired, s.AdminSendPasswordReset)
 	securedRouterV1.GET("/user/sessions", s.ListSessions)
 	securedRouterV1.DELETE("/user/sessions/:sessionID", s.RevokeSession)
 	securedRouterV1.DELETE("/user/sessions", s.RevokeOtherSessions)

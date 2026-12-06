@@ -29,7 +29,7 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 	}
 
 	var req sdk.CreateShareLinkRequest
-	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		respond(c, http.StatusBadRequest, "", err)
 		return
 	}

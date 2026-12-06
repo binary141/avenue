@@ -103,8 +103,6 @@ func (s *Server) authorize(email, password string) (sdk.User, error) {
 		return user, err
 	}
 
-	logger.Debugf("user password hash: %s", user.Password)
-
 	err = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password))
 	if err != nil {
 		return sdk.User{}, err
@@ -155,7 +153,7 @@ func (s *Server) Register(c *gin.Context) {
 	}
 
 	if !db.IsUniqueEmail(req.Email) {
-		respond(c, http.StatusConflict, "", errors.New("email already exists"))
+		respond(c, http.StatusConflict, "", errEmailExists)
 		return
 	}
 
@@ -185,35 +183,39 @@ func (s *Server) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, u)
 }
 
-// requireAdmin fetches the authenticated caller and confirms they're an
-// admin. On failure it writes the appropriate response and returns ok=false.
-func requireAdmin(c *gin.Context) (sdk.User, bool) {
+// adminCallerKey is the gin context key under which adminRequired stores the
+// authenticated admin (an sdk.User) for handlers that need the caller.
+const adminCallerKey = "adminCaller"
+
+// errEmailExists is returned when an email address is already taken.
+var errEmailExists = errors.New("email already exists")
+
+// adminRequired is route-level middleware that confirms the authenticated
+// caller is an admin: 401 if there is no authenticated user, 403 if the
+// caller isn't an admin. It stores the caller under adminCallerKey.
+func (s *Server) adminRequired(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
-		respond(c, http.StatusForbidden, "", fmt.Errorf("user id not found: %w", err))
-		return sdk.User{}, false
+		respond(c, http.StatusUnauthorized, "", fmt.Errorf("user id not found: %w", err))
+		return
 	}
 
 	u, err := db.GetUserByIDStr(userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get user: %w", err))
-		return sdk.User{}, false
-	}
-
-	if !u.IsAdmin {
-		respond(c, http.StatusUnauthorized, "", errors.New("you are not an admin"))
-		return sdk.User{}, false
-	}
-
-	return u, true
-}
-
-func (s *Server) CreateUser(c *gin.Context) {
-	_, ok := requireAdmin(c)
-	if !ok {
 		return
 	}
 
+	if !u.IsAdmin {
+		respond(c, http.StatusForbidden, "", errors.New("you are not an admin"))
+		return
+	}
+
+	c.Set(adminCallerKey, u)
+	c.Next()
+}
+
+func (s *Server) CreateUser(c *gin.Context) {
 	var req sdk.CreateUserRequest
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -227,7 +229,7 @@ func (s *Server) CreateUser(c *gin.Context) {
 	}
 
 	if !db.IsUniqueEmail(req.Email) {
-		respond(c, http.StatusConflict, "", errors.New("email already exists"))
+		respond(c, http.StatusConflict, "", errEmailExists)
 		return
 	}
 
@@ -295,11 +297,6 @@ func (s *Server) CreateUser(c *gin.Context) {
 }
 
 func (s *Server) GetUsers(c *gin.Context) {
-	_, ok := requireAdmin(c)
-	if !ok {
-		return
-	}
-
 	// todo allow pagination
 	us, err := db.GetUsers()
 	if err != nil {
@@ -342,7 +339,7 @@ func validateProfileUpdate(callerID string, callerIsAdmin bool, req sdk.UpdatePr
 	}
 
 	if req.Email != nil && emailConflict {
-		return errors.New("email already exists")
+		return errEmailExists
 	}
 
 	if req.Password != nil && targetID == callerID {
@@ -398,7 +395,7 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 
 	if err := validateProfileUpdate(userID, u.IsAdmin, req, emailConflict, hasOtherAdmins); err != nil {
 		status := http.StatusBadRequest
-		if err.Error() == "email already exists" {
+		if errors.Is(err, errEmailExists) {
 			status = http.StatusConflict
 		}
 		respond(c, status, "", err)

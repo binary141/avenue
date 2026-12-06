@@ -31,6 +31,11 @@ func TestUniqueZipEntryName(t *testing.T) {
 			want:  []string{"archive.tar.gz", "archive.tar (1).gz"},
 		},
 		{
+			name:  "dotfiles are not treated as a bare extension",
+			names: []string{".env", ".env"},
+			want:  []string{".env", ".env (1)"},
+		},
+		{
 			name:  "counters are tracked per name",
 			names: []string{"a.txt", "b.txt", "a.txt", "b.txt"},
 			want:  []string{"a.txt", "b.txt", "a (1).txt", "b (1).txt"},

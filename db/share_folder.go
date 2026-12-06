@@ -25,7 +25,7 @@ func CreateShareFolderLink(folderUUID, createdBy string, expiresAt *time.Time, r
 		       ins.created_by, ins.expires_at, ins.created_at, ins.require_login, ins.allow_upload, ins.max_file_size
 		FROM ins
 		JOIN folders fo ON fo.id = ins.folder_id
-	`, token, folderUUID, createdBy, expiresAt, requireLogin, allowUpload, maxFileSize).Scan(
+	`, token, folderUUID, createdBy, utcOrNil(expiresAt), requireLogin, allowUpload, maxFileSize).Scan(
 		&link.ID, &link.Token, &link.FolderIntID, &link.FolderUUID, &link.FolderName,
 		&link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.AllowUpload, &link.MaxFileSize,
 	)

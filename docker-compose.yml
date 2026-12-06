@@ -46,6 +46,7 @@ services:
       GLOBAL_EMAIL_TO:  ${GLOBAL_EMAIL_TO:-}
 
       ALLOWED_ORIGINS:  ${ALLOWED_ORIGINS:-}
+      PUBLIC_BASE_URL:  ${PUBLIC_BASE_URL:-}
 
   postgres:
     image: postgres:16.3

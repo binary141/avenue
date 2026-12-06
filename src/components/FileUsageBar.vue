@@ -2,13 +2,15 @@
   <div class="file-usage">
     <div class="file-usage__row">
       <span>{{ humanUsed }} used</span>
-      <span>{{ isUnlimited ? 'Unlimited' : `${percentage}%` }}</span>
+      <span v-if="isOverQuota" class="file-usage__over">{{ humanOver }} over quota</span>
+      <span v-else>{{ isUnlimited ? 'Unlimited' : `${percentage}%` }}</span>
     </div>
 
     <div v-if="isUnlimited" class="bar bar--unlimited" />
     <div v-else class="bar">
       <div
         class="bar-fill"
+        :class="{ 'bar-fill--over': isOverQuota }"
         :style="{ width: percentage + '%' }"
       />
     </div>
@@ -26,6 +28,9 @@ interface Props {
 const props = defineProps<Props>();
 
 const isUnlimited = computed(() => props.quota === 0);
+
+const overBy = computed(() => (isUnlimited.value ? 0 : Math.max(0, props.used - props.quota)));
+const isOverQuota = computed(() => overBy.value > 0);
 
 const percentage = computed(() => {
   if (isUnlimited.value) return 0;
@@ -46,6 +51,7 @@ function bytesToHuman(bytes: number): string {
 }
 
 const humanUsed = computed(() => bytesToHuman(props.used));
+const humanOver = computed(() => bytesToHuman(overBy.value));
 </script>
 
 <style scoped>
@@ -73,6 +79,15 @@ const humanUsed = computed(() => bytesToHuman(props.used));
   border-radius: 4px;
   background: linear-gradient(90deg, var(--accent), var(--accent-hover));
   transition: width 0.3s ease;
+}
+
+.bar-fill--over {
+  background: var(--danger);
+}
+
+.file-usage__over {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 .bar--unlimited {

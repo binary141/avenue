@@ -29,6 +29,8 @@ type slidingWindowLimiter struct {
 	max    int
 	window time.Duration
 	events map[string][]time.Time
+	// lastSweep is when keys that stopped being used were last dropped.
+	lastSweep time.Time
 }
 
 func newSlidingWindowLimiter(max int, window time.Duration) *slidingWindowLimiter {
@@ -40,14 +42,20 @@ func newSlidingWindowLimiter(max int, window time.Duration) *slidingWindowLimite
 }
 
 // allow records an attempt for key and reports whether it's still within
-// the limit. Expired timestamps are pruned on access so the map can't grow
-// without bound for a key that stops being used.
+// the limit. Expired timestamps are pruned on access, and once per window
+// every key with no live events is dropped, so the map can't grow without
+// bound as new keys (e.g. IPs or emails) stop being used.
 func (l *slidingWindowLimiter) allow(key string) bool {
 	now := time.Now()
 	cutoff := now.Add(-l.window)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	if now.Sub(l.lastSweep) >= l.window {
+		l.sweep(cutoff)
+		l.lastSweep = now
+	}
 
 	kept := l.events[key][:0]
 	for _, t := range l.events[key] {
@@ -57,12 +65,26 @@ func (l *slidingWindowLimiter) allow(key string) bool {
 	}
 
 	if len(kept) >= l.max {
-		l.events[key] = kept
+		if len(kept) == 0 {
+			delete(l.events, key)
+		} else {
+			l.events[key] = kept
+		}
 		return false
 	}
 
 	l.events[key] = append(kept, now)
 	return true
+}
+
+// sweep drops keys whose newest event is at or before cutoff. Events are
+// appended in time order, so the last one is the newest. Callers hold l.mu.
+func (l *slidingWindowLimiter) sweep(cutoff time.Time) {
+	for key, events := range l.events {
+		if len(events) == 0 || !events[len(events)-1].After(cutoff) {
+			delete(l.events, key)
+		}
+	}
 }
 
 // reset clears recorded attempts for key, e.g. after a successful login so a

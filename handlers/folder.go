@@ -37,8 +37,14 @@ func (s *Server) CreateFolder(c *gin.Context) {
 	var parentID int64
 	if req.Parent != "" {
 		parentFolder, err := db.GetFolderForUser(req.Parent, userID, db.AccessEditor)
+		// resolveUploadOwner already validated access, so only a concurrent
+		// delete (404) or a real failure (500) can land here.
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "parent folder not found", err)
+			return
+		}
 		if err != nil {
-			respond(c, http.StatusBadRequest, "parent folder must exist", err)
+			respond(c, http.StatusInternalServerError, "could not get parent folder", err)
 			return
 		}
 		parentID = parentFolder.ID

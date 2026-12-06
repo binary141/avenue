@@ -165,7 +165,11 @@ func (s *Server) BrowseSharedSubFolder(c *gin.Context) {
 
 	subFolderUUID := c.Param("subFolderUUID")
 	inTree, err := db.IsFolderInSubtree(link.FolderIntID, subFolderUUID)
-	if err != nil || !inTree {
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !inTree {
 		respond(c, http.StatusNotFound, "folder not found in shared tree", nil)
 		return
 	}
@@ -248,7 +252,11 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 	targetFolderUUID := link.FolderUUID
 	if requested := c.Query("folder"); requested != "" {
 		inTree, err := db.IsFolderInSubtree(link.FolderIntID, requested)
-		if err != nil || !inTree {
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", err)
+			return
+		}
+		if !inTree {
 			respond(c, http.StatusNotFound, "target folder not found in shared tree", nil)
 			return
 		}
@@ -381,7 +389,11 @@ func (s *Server) DownloadSharedFolderFile(c *gin.Context) {
 
 	fileUUID := c.Param("fileUUID")
 	inTree, err := db.IsFileInSubtree(link.FolderIntID, fileUUID)
-	if err != nil || !inTree {
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !inTree {
 		respond(c, http.StatusNotFound, "file not found in shared folder", nil)
 		return
 	}

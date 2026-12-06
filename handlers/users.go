@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"strings"
+	"strconv"
 
 	"avenue/backend/db"
 	"avenue/backend/email"
@@ -37,8 +37,9 @@ func userCreatedHTML(setPasswordURL string) string {
 }
 
 func (s *Server) LoginMeta(c *gin.Context) {
-	enabled := shared.GetEnv("REGISTRATION_ENABLED", "false")
-	c.JSON(http.StatusOK, sdk.V1LoginMetaResponse{RegistrationEnabled: enabled})
+	// The wire format stays a "true"/"false" string for existing clients.
+	enabled := shared.GetEnvBool("REGISTRATION_ENABLED", false)
+	c.JSON(http.StatusOK, sdk.V1LoginMetaResponse{RegistrationEnabled: strconv.FormatBool(enabled)})
 }
 
 // Login signs in a web client. The session is also set in cookies, which the
@@ -133,9 +134,7 @@ func (s *Server) Logout(c *gin.Context) {
 }
 
 func (s *Server) Register(c *gin.Context) {
-	enabled := strings.ToLower(shared.GetEnv("REGISTRATION_ENABLED", "false"))
-
-	if enabled == "false" {
+	if !shared.GetEnvBool("REGISTRATION_ENABLED", false) {
 		respond(c, http.StatusBadRequest, "", errors.New("registration is not enabled"))
 		return
 	}
@@ -152,7 +151,12 @@ func (s *Server) Register(c *gin.Context) {
 		return
 	}
 
-	if !db.IsUniqueEmail(req.Email) {
+	isUnique, err := db.IsUniqueEmail(req.Email)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !isUnique {
 		respond(c, http.StatusConflict, "", errEmailExists)
 		return
 	}
@@ -228,7 +232,12 @@ func (s *Server) CreateUser(c *gin.Context) {
 		return
 	}
 
-	if !db.IsUniqueEmail(req.Email) {
+	isUnique, err := db.IsUniqueEmail(req.Email)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !isUnique {
 		respond(c, http.StatusConflict, "", errEmailExists)
 		return
 	}
@@ -378,14 +387,22 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	emailConflict := req.Email != nil && *req.Email != updatingUser.Email && !db.IsUniqueEmail(*req.Email)
+	var emailConflict bool
+	if req.Email != nil && *req.Email != updatingUser.Email {
+		isUnique, err := db.IsUniqueEmail(*req.Email)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", err)
+			return
+		}
+		emailConflict = !isUnique
+	}
 
 	var hasOtherAdmins bool
 	if req.IsAdmin != nil && u.IsAdmin {
-		var err error
 		hasOtherAdmins, err = db.HasOtherAdmins(updatingUser)
 		if err != nil {
-			logger.Errorf("check for other admins: %v", err)
+			respond(c, http.StatusInternalServerError, "", fmt.Errorf("check for other admins: %w", err))
+			return
 		}
 	}
 

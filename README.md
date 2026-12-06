@@ -1,53 +1,112 @@
-# backend
+<p align="center">
+  <img src="src/assets/avenue-logo.png" alt="Avenue logo" width="120">
+</p>
 
-## ENV
+# Avenue
 
-Defaults are shown below. `DB_USER`, `DB_PASSWORD`, `ROOT_USER_EMAIL` and `ROOT_USER_PASSWORD` are the exception: they are required unless `APP_ENV=dev`.
+Avenue is a self-hosted file storage and sharing service. Teams and individuals upload, organize, and share files from a web app, and administrators manage who has access to the service. Everything runs on infrastructure you control: a Go API backed by PostgreSQL, with uploads stored on local disk.
 
-### App
+## What you can do
+
+**Store and organize files**
+- Upload files, including large ones, in resumable chunks. Uploads are capped per file by `MAX_FILE_BYTE_SIZE`.
+- Organize files in nested folders. Rename, move, and search by file name from the root or within a folder.
+- Select several files at once to delete, restore, or move them.
+- Download a single file or a set of files as a zip.
+
+**Trash and recovery**
+- Deleted files and folders go to the trash, where they can be restored.
+- Items are permanently removed after the retention period (30 days by default), or sooner if you empty the trash or purge them.
+
+**Share**
+- Share a file or folder with specific users. Their access can be changed or revoked later, and a "Shared with me" view lists what others have shared with you.
+- Create public share links for files and folders, with the ability to list and revoke them. Public link sharing is off by default and is enabled per deployment.
+
+**Accounts and security**
+- Sign in with email and password, and manage active sessions (view them and sign out of individual or all other sessions).
+- Reset a forgotten password by email. Admins can also send password reset emails to users.
+- Self-registration is available if enabled; otherwise accounts are created by an administrator.
+- Login and password-reset attempts are rate limited to slow down brute-force attempts.
+
+**Administration**
+- Admins can list and create users, and send password reset emails.
+- A seeded root admin account is created on first boot.
+- A dashboard gives an overview of the account's files and storage.
+
+## Running Avenue
+
+### With Docker (development)
+
+```sh
+make up-d          # start the stack with docker compose
+make up-d-build    # rebuild images and start
+make down          # stop the stack
+```
+
+### Without Docker
+
+Requires a running PostgreSQL database and the environment variables described below.
+
+```sh
+make run           # run the API directly (go run .)
+```
+
+### Production image
+
+```sh
+make build-image   # builds the frontend, then the production image (binary141/avenue:latest)
+```
+
+The production build embeds the compiled frontend in the API binary.
+
+## Configuration
+
+Configuration is entirely through environment variables. Defaults are shown below. `DB_USER`, `DB_PASSWORD`, `ROOT_USER_EMAIL`, and `ROOT_USER_PASSWORD` are required unless `APP_ENV=dev`, where development defaults are used. Do not run a non-development deployment with the development defaults.
+
+### General
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `APP_ENV` | `production` | Set to anything else (e.g. `dev`) to enable gin's debug logger and non-secure cookies. Only `production` marks session cookies `Secure` (`COOKIESECURE`) and puts gin in release mode. |
+| `APP_ENV` | `production` | Set to anything else (e.g. `dev`) to enable gin's debug logger and non-secure cookies. Only `production` marks session cookies `Secure` and puts gin in release mode. |
 | `LOG_LEVEL` | `debug` | One of `debug`, `info`, `warn`, `error`. |
-| `ALLOWED_ORIGINS` | *(none)* | Comma separated CORS origins. When empty, CORS is disabled (fine when the UI is served by the API itself). The first entry is also the fallback base URL for emailed links. |
-| `PUBLIC_BASE_URL` | first `ALLOWED_ORIGINS` entry | Trusted base URL used in password-reset and invite emails (e.g. `https://files.example.com`). Never taken from the request's Host header. If neither is set, no email links are sent. |
-| `TRUSTED_PROXIES` | *(none)* | Comma separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted when determining the client IP (login rate limiting, session metadata). With none set, the header is ignored. |
-| `COOKIE_DOMAIN` | *(empty)* | `Domain` attribute for the session cookies. Leave unset to scope the cookie to whatever host serves the response. |
-| `UPLOAD_DIR` | `./avenuectl/temp/` | Root directory (jailed) that uploaded file blobs are stored under. |
+| `UPLOAD_DIR` | `./avenuectl/temp/` | Directory that uploaded files are stored under. The service will not start if it is not writable. |
+| `ALLOWED_ORIGINS` | *(none)* | Comma separated CORS origins. When empty, CORS is disabled, which is fine when the API serves the UI itself. The first entry is also the fallback base URL for emailed links. |
+| `PUBLIC_BASE_URL` | first `ALLOWED_ORIGINS` entry | Base URL used in password-reset and invite emails (e.g. `https://files.example.com`). Never taken from the request's Host header. If neither is set, no email links are sent. |
+| `TRUSTED_PROXIES` | *(none)* | Comma separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted when determining the client IP. With none set, the header is ignored. |
+| `COOKIE_DOMAIN` | *(empty)* | `Domain` attribute for session cookies. Leave unset to scope the cookie to the host that serves the response. |
 
 ### Database
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DB_HOST` | `localhost` | |
-| `DB_PORT` | `5432` | |
-| `DB_USER` | *(required)* | Required unless `APP_ENV=dev`, where it defaults to `user`. |
-| `DB_PASSWORD` | *(required)* | Required unless `APP_ENV=dev`, where it defaults to `secret`. |
-| `DB_DATABASE` | `avenue` | |
-| `DB_SSLMODE` | `disable` | Postgres `sslmode` (e.g. `require`, `verify-full`) for databases not on a trusted network. |
+| `DB_HOST` | `localhost` | PostgreSQL host. |
+| `DB_PORT` | `5432` | PostgreSQL port. |
+| `DB_USER` | *(required)* | Defaults to `user` when `APP_ENV=dev`. |
+| `DB_PASSWORD` | *(required)* | Defaults to `secret` when `APP_ENV=dev`. |
+| `DB_DATABASE` | `avenue` | Database name. |
+| `DB_SSLMODE` | `disable` | Postgres `sslmode` (e.g. `require`, `verify-full`). Use one of the secure modes for databases not on a trusted network. |
 
-### Root user seeding
+### Root admin
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ROOT_USER_EMAIL` | *(required)* | Required unless `APP_ENV=dev`, where it defaults to `root@gmail.com`. Email for the seeded admin account, created on first boot if it doesn't exist. |
-| `ROOT_USER_PASSWORD` | *(required)* | Required unless `APP_ENV=dev`, where it defaults to `password`. Password for the seeded admin account. |
+| `ROOT_USER_EMAIL` | *(required)* | Defaults to `root@gmail.com` when `APP_ENV=dev`. The admin account is created on first boot if it does not exist. |
+| `ROOT_USER_PASSWORD` | *(required)* | Defaults to `password` when `APP_ENV=dev`. |
 | `ROOT_USER_RESET` | `false` | Set to `true` to reset the root user's password to `ROOT_USER_PASSWORD` on every boot. |
 
-### Files & sharing
+### Files and features
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `MAX_FILE_BYTE_SIZE` | `209715200` (200 MiB) | Max upload size per file, in bytes. |
-| `UPLOAD_CHUNK_SIZE` | `16777216` (16 MiB) | Chunk size in bytes advertised to clients for chunked uploads. |
-| `REGISTRATION_ENABLED` | `false` | Allows public self-registration via `/register` when `true`. |
-| `ENABLE_FILE_SHARING` | `false` | Enables public share-link endpoints/routes for files. |
-| `ENABLE_FOLDER_SHARING` | `false` | Enables public share-link endpoints/routes for folders. |
+| `MAX_FILE_BYTE_SIZE` | `209715200` (200 MiB) | Maximum upload size per file, in bytes. |
+| `UPLOAD_CHUNK_SIZE` | `16777216` (16 MiB) | Chunk size advertised to clients for resumable uploads. |
+| `REGISTRATION_ENABLED` | `false` | Allow public self-registration at `/register`. |
+| `ENABLE_FILE_SHARING` | `false` | Enable public share links for files. |
+| `ENABLE_FOLDER_SHARING` | `false` | Enable public share links for folders. |
 
 ### Rate limits
 
-Attempts allowed per window; the windows themselves are fixed. Values below `1` fall back to the default. Limits are per process.
+Each value is the number of attempts allowed in a fixed window. Values below `1` fall back to the default. Limits apply per API process.
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -58,73 +117,47 @@ Attempts allowed per window; the windows themselves are fixed. Values below `1` 
 
 ### Email (AWS SES)
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `SES_FROM` | *(empty)* | Required to send email. The `From` address used for all outbound mail (password resets, etc). |
-| `AWS_REGION` | | Standard AWS SDK env var, required alongside SES credentials. |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | | Standard AWS SDK credentials (or use an IAM role). |
-| `GLOBAL_EMAIL_TO` | *(empty)* | When set, overrides the `To` address on every outbound email (useful for staging). |
-
-### Sweepers
+Email is optional, but password resets and invites require it.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TRASH_RETENTION` | `720h` (30 days) | How long an item sits in the trash before being permanently deleted. |
-| `TRASH_SWEEP_INTERVAL` | `5m` | How often the trash sweeper runs. |
-| `SESSION_SWEEP_INTERVAL` | `1h` | How often expired/invalidated sessions are purged from the database. |
-| `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked-upload session is kept before being cleaned up. |
-| `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often the upload-session sweeper runs. |
+| `SES_FROM` | *(empty)* | Required to send email. The `From` address for all outbound mail. |
+| `AWS_REGION` | *(empty)* | Standard AWS SDK variable, required alongside SES credentials. |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | *(empty)* | Standard AWS SDK credentials. An IAM role also works. |
+| `GLOBAL_EMAIL_TO` | *(empty)* | When set, overrides the `To` address on every outbound email. Useful for staging. |
 
-# frontend
+### Background cleanup
 
-## ENV
-```sh
-VITE_APP_API_URL="http://localhost:8080/"
-```
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TRASH_RETENTION` | `720h` (30 days) | How long trashed items are kept before they are permanently deleted. |
+| `TRASH_SWEEP_INTERVAL` | `5m` | How often the trash is checked for expired items. |
+| `SESSION_SWEEP_INTERVAL` | `1h` | How often expired or revoked sessions are removed from the database. |
+| `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked upload is kept before cleanup. |
+| `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often unfinished uploads are checked for cleanup. |
 
-This template should help get you started developing with Vue 3 in Vite.
+## Frontend
 
-## Recommended IDE Setup
+The web app is a Vue 3 and TypeScript single-page app built with Vite.
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
-
-## Recommended Browser Setup
-
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd) 
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
-
-## Type Support for `.vue` Imports in TS
-
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VITE_APP_API_URL` | `http://localhost:8080/` | URL of the Avenue API the app talks to. |
 
 ```sh
-npm install
+npm install        # install dependencies
+npm run dev        # start the dev server with hot reload
+npm run build      # type-check and build for production
+npm run lint       # lint with ESLint
 ```
 
-### Compile and Hot-Reload for Development
+## Development
 
 ```sh
-npm run dev
+make lint          # golangci-lint
+make build-api     # build the API binary
+make build-ui      # build the frontend
+go test ./...      # unit tests (no database or server required)
 ```
 
-### Type-Check, Compile and Minify for Production
-
-```sh
-npm run build
-```
-
-### Lint with [ESLint](https://eslint.org/)
-
-```sh
-npm run lint
-```
+Integration tests in `api-tests/` run against a live server. Start one with `docker compose up -d`, then run `go test ./api-tests/...`.

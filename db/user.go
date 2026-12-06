@@ -88,7 +88,7 @@ func GetUsers() ([]sdk.User, error) {
 	}
 	defer rows.Close()
 
-	var users []sdk.User
+	users := make([]sdk.User, 0)
 	for rows.Next() {
 		var u sdk.User
 		if err := rows.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt); err != nil {

@@ -83,7 +83,7 @@ func TestAuthHandlersRejectBeforeDB(t *testing.T) {
 		{name: "login with too short email", handler: login, body: `{"email":"abc","password":"longenoughpw"}`, wantStatus: http.StatusBadRequest},
 		{
 			name: "login rate limited per account", handler: login,
-			body:       fmt.Sprintf(`{"email":%q,"password":"longenoughpw"}`, "  "+strings.ToUpper(limitedEmail)+" "),
+			body:       fmt.Sprintf(`{"email":%q,"password":"longenoughpw"}`, strings.ToUpper(limitedEmail)),
 			remoteAddr: "198.51.100.1:1000",
 			wantStatus: http.StatusTooManyRequests,
 		},
@@ -195,7 +195,7 @@ func TestPasswordResetHandlersRejectBeforeDB(t *testing.T) {
 			// Same 204 a registered email gets, so the limit can't be used to
 			// enumerate accounts.
 			name: "forgot rate limited per account looks like success", handler: forgot,
-			body: fmt.Sprintf(`{"email":%q}`, " "+strings.ToUpper(limitedEmail)), remoteAddr: "198.51.100.3:1000",
+			body: fmt.Sprintf(`{"email":%q}`, strings.ToUpper(limitedEmail)), remoteAddr: "198.51.100.3:1000",
 			wantStatus: http.StatusNoContent,
 		},
 		{

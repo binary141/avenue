@@ -213,31 +213,6 @@ func TestGetEnvDuration(t *testing.T) {
 	}
 }
 
-func TestIsValidEmail(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		email string
-		want  bool
-	}{
-		{email: "user@example.com", want: true},
-		{email: "first.last+tag@sub.example.co", want: true},
-		{email: "", want: false},
-		{email: "plain", want: false},
-		{email: "@example.com", want: false},
-		{email: "user@", want: false},
-		{email: "two words@example.com", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.email, func(t *testing.T) {
-			t.Parallel()
-			if got := IsValidEmail(tt.email); got != tt.want {
-				t.Errorf("IsValidEmail(%q) = %v, want %v", tt.email, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestContextGetters(t *testing.T) {
 	t.Parallel()
 

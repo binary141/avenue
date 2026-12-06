@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"avenue/backend/db"
@@ -60,11 +59,14 @@ func (s *Server) RevokeSession(c *gin.Context) {
 		return
 	}
 
-	sessionID, err := strconv.ParseInt(c.Param("sessionID"), 10, 64)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("invalid session id"))
+	var path struct {
+		SessionID int64 `uri:"sessionID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid session id: %w", err))
 		return
 	}
+	sessionID := path.SessionID
 
 	currentSessionID, _ := shared.GetSessionIDFromContext(ctx)
 	sessions, err := db.ListSessionsForUser(userID)

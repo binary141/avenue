@@ -192,11 +192,6 @@ func (s *Server) Register(c *gin.Context) {
 		return
 	}
 
-	if !shared.IsValidEmail(req.Email) {
-		respond(c, http.StatusBadRequest, "", errors.New("email is not valid"))
-		return
-	}
-
 	isUnique, err := db.IsUniqueEmail(req.Email)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
@@ -268,11 +263,6 @@ func (s *Server) CreateUser(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respond(c, http.StatusBadRequest, "", err)
-		return
-	}
-
-	if !req.SendEmail && req.Password == nil {
-		respond(c, http.StatusBadRequest, "", errors.New("password is required when not sending an invite email"))
 		return
 	}
 

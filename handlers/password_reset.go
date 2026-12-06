@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"avenue/backend/db"
@@ -170,15 +169,21 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 		return
 	}
 
-	targetID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("invalid user id"))
+	var path struct {
+		UserID int64 `uri:"userID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid user id: %w", err))
 		return
 	}
 
-	target, err := db.GetUserByID(targetID)
-	if err != nil {
+	target, err := db.GetUserByID(path.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
 		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get user: %w", err))
 		return
 	}
 

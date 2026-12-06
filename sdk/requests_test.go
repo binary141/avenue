@@ -41,7 +41,9 @@ func TestRequestBindingTags(t *testing.T) {
 		{name: "register long first name", req: &RegisterRequest{Email: "a@b.c", Password: "password1", FirstName: long(65)}, wantErr: true},
 		{name: "register missing password", req: &RegisterRequest{Email: "a@b.c"}, wantErr: true},
 
-		{name: "create user ok without password", req: &CreateUserRequest{Email: "a@b.c", FirstName: "A", LastName: "B"}},
+		{name: "create user ok with invite email and no password", req: &CreateUserRequest{Email: "a@b.c", FirstName: "A", LastName: "B", SendEmail: true}},
+		{name: "create user without password or invite email", req: &CreateUserRequest{Email: "a@b.c", FirstName: "A", LastName: "B"}, wantErr: true},
+		{name: "create user bad email", req: &CreateUserRequest{Email: "not-an-email", FirstName: "A", LastName: "B", SendEmail: true}, wantErr: true},
 		{name: "create user short password", req: &CreateUserRequest{Email: "a@b.c", FirstName: "A", LastName: "B", Password: strPtr("short")}, wantErr: true},
 		{name: "create user empty first name", req: &CreateUserRequest{Email: "a@b.c", LastName: "B"}, wantErr: true},
 
@@ -59,6 +61,7 @@ func TestRequestBindingTags(t *testing.T) {
 
 		{name: "forgot password ok", req: &ForgotPasswordRequest{Email: "a@b.c"}},
 		{name: "forgot password empty", req: &ForgotPasswordRequest{}, wantErr: true},
+		{name: "forgot password not an email", req: &ForgotPasswordRequest{Email: "plain"}, wantErr: true},
 
 		{name: "reset password ok", req: &ResetPasswordRequest{Token: "t", NewPassword: "password1"}},
 		{name: "reset password missing token", req: &ResetPasswordRequest{NewPassword: "password1"}, wantErr: true},
@@ -85,7 +88,8 @@ func TestRequestBindingTags(t *testing.T) {
 		{name: "update user share missing role", req: &UpdateUserShareRequest{}, wantErr: true},
 
 		{name: "zip request ok", req: &DownloadFilesZipRequest{FileIDs: []string{"11111111-1111-4111-8111-111111111111"}}},
-		{name: "zip request empty", req: &DownloadFilesZipRequest{}},
+		{name: "zip request empty", req: &DownloadFilesZipRequest{}, wantErr: true},
+		{name: "zip request folder only", req: &DownloadFilesZipRequest{FolderIDs: []string{"11111111-1111-4111-8111-111111111111"}}},
 		{name: "zip request non uuid file id", req: &DownloadFilesZipRequest{FileIDs: []string{"nope"}}, wantErr: true},
 		{name: "zip request non uuid folder id", req: &DownloadFilesZipRequest{FolderIDs: []string{"nope"}}, wantErr: true},
 		{name: "zip request at the id limit", req: &DownloadFilesZipRequest{FileIDs: repeatUUID(MaxZipDownloadIDs)}},

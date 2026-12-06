@@ -3,7 +3,6 @@ package shared
 import (
 	"context"
 	"fmt"
-	"net/mail"
 	"os"
 	"strconv"
 	"time"
@@ -91,11 +90,6 @@ func GetEnv(key string, defaultVal string) string {
 	}
 
 	return envKey
-}
-
-func IsValidEmail(email string) bool {
-	_, err := mail.ParseAddress(email)
-	return err == nil
 }
 
 func GetUserIDFromContext(ctx context.Context) (string, error) {

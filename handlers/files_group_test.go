@@ -213,7 +213,7 @@ func TestHandlersRejectInvalidRequestsBeforeDB(t *testing.T) {
 			target:     "/v1/files/zip",
 			userID:     "1",
 			wantStatus: http.StatusBadRequest,
-			wantMsg:    "no file or folder ids provided",
+			wantMsg:    "invalid request",
 		},
 		{
 			name:       "DownloadFilesZip with a folder and a file",

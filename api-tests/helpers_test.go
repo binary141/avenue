@@ -184,8 +184,9 @@ func authedUser(t *testing.T) (*sdk.Client, http.Header, string) {
 
 // loginNewUser is authedUser without the per-test logout, for users that are
 // shared across several tests (see sharedUsers) and logged out once at the end
-// of the run. The server rate limits logins per IP (20 a minute), so a suite
-// that logs in a fresh user in every test trips it.
+// of the run. By default the server rate limits logins per IP (20 a minute,
+// see LOGIN_IP_MAX_ATTEMPTS), so a suite that logs in a fresh user in every
+// test trips it unless the limit is raised.
 func loginNewUser(t *testing.T) (*sdk.Client, http.Header, string) {
 	t.Helper()
 

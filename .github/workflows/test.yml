@@ -85,6 +85,10 @@ jobs:
           ENABLE_FILE_SHARING: "true"
           ENABLE_FOLDER_SHARING: "true"
           ALLOWED_ORIGINS: http://localhost:5173
+          # All tests log in from one runner IP; the default 20/min would make
+          # them wait out the window. The per-account limit stays at its
+          # default because TestLoginRateLimitedPerAccount asserts on it.
+          LOGIN_IP_MAX_ATTEMPTS: "10000"
         run: |
           mkdir -p "$RUNNER_TEMP/uploads"
           UPLOAD_DIR="$RUNNER_TEMP/uploads" nohup "$RUNNER_TEMP/avenue" > "$RUNNER_TEMP/api.log" 2>&1 &

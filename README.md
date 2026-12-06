@@ -45,6 +45,17 @@ Defaults are shown below. `DB_USER`, `DB_PASSWORD`, `ROOT_USER_EMAIL` and `ROOT_
 | `ENABLE_FILE_SHARING` | `false` | Enables public share-link endpoints/routes for files. |
 | `ENABLE_FOLDER_SHARING` | `false` | Enables public share-link endpoints/routes for folders. |
 
+### Rate limits
+
+Attempts allowed per window; the windows themselves are fixed. Values below `1` fall back to the default. Limits are per process.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `LOGIN_IP_MAX_ATTEMPTS` | `20` | Login attempts per client IP per minute. |
+| `LOGIN_EMAIL_MAX_ATTEMPTS` | `5` | Login attempts per account per 15 minutes. |
+| `FORGOT_PASSWORD_IP_MAX_ATTEMPTS` | `5` | Forgot-password requests per client IP per 15 minutes. |
+| `FORGOT_PASSWORD_EMAIL_MAX_ATTEMPTS` | `3` | Forgot-password requests per account per hour. |
+
 ### Email (AWS SES)
 
 | Variable | Default | Description |

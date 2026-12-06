@@ -4,8 +4,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"avenue/backend/logger"
+	"avenue/backend/shared"
 )
 
+// Default attempts allowed per window; each can be overridden by the env var
+// of the same purpose (see limiterMaxAttempts) so a test deployment can raise
+// them without a code change.
 const (
 	loginIPMaxAttempts = 20
 	loginIPWindow      = time.Minute
@@ -24,12 +30,23 @@ const (
 // attacker, while the per-account limiter stops credential-stuffing spread
 // across many source IPs from ever locking onto one account.
 var (
-	loginIPLimiter    = newSlidingWindowLimiter(loginIPMaxAttempts, loginIPWindow)
-	loginEmailLimiter = newSlidingWindowLimiter(loginEmailMaxAttempts, loginEmailWindow)
+	loginIPLimiter    = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_IP_MAX_ATTEMPTS", loginIPMaxAttempts), loginIPWindow)
+	loginEmailLimiter = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_EMAIL_MAX_ATTEMPTS", loginEmailMaxAttempts), loginEmailWindow)
 
-	forgotPasswordIPLimiter    = newSlidingWindowLimiter(forgotPasswordIPMaxAttempts, forgotPasswordIPWindow)
-	forgotPasswordEmailLimiter = newSlidingWindowLimiter(forgotPasswordEmailMaxAttempts, forgotPasswordEmailWindow)
+	forgotPasswordIPLimiter    = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_IP_MAX_ATTEMPTS", forgotPasswordIPMaxAttempts), forgotPasswordIPWindow)
+	forgotPasswordEmailLimiter = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_EMAIL_MAX_ATTEMPTS", forgotPasswordEmailMaxAttempts), forgotPasswordEmailWindow)
 )
+
+// limiterMaxAttempts reads a limiter's max attempts from the env var key.
+// Values below 1 would reject every request, so they fall back to the default.
+func limiterMaxAttempts(key string, defaultVal int) int {
+	val := int(shared.GetEnvInt64(key, int64(defaultVal)))
+	if val < 1 {
+		logger.Warnf("%s=%d must be at least 1, using default %d", key, val, defaultVal)
+		return defaultVal
+	}
+	return val
+}
 
 // slidingWindowLimiter counts recent events per key and rejects once a key
 // exceeds max events within window. It's process-local (no shared store),

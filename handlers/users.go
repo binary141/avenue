@@ -307,8 +307,10 @@ func (s *Server) GetUsers(c *gin.Context) {
 }
 
 func (s *Server) GetProfile(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	ctx := c.Request.Context()
+	userID, err := shared.GetUserIDFromContext(ctx)
+	if err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("user id not found: %w", err))
 		return
 	}
 
@@ -353,8 +355,10 @@ func validateProfileUpdate(callerID string, callerIsAdmin bool, req sdk.UpdatePr
 }
 
 func (s *Server) UpdateProfile(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	ctx := c.Request.Context()
+	userID, err := shared.GetUserIDFromContext(ctx)
+	if err != nil {
+		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
 		return
 	}
 
@@ -446,8 +450,9 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 
 func (s *Server) UpdatePassword(c *gin.Context) {
 	ctx := c.Request.Context()
-	userID, ok := requestUserID(c)
-	if !ok {
+	userID, err := shared.GetUserIDFromContext(ctx)
+	if err != nil {
+		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
 		return
 	}
 

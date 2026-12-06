@@ -16,8 +16,9 @@ import (
 )
 
 func (s *Server) CreateShareLink(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -76,8 +77,9 @@ func (s *Server) GetShareLinkMeta(c *gin.Context) {
 }
 
 func (s *Server) ListFileShares(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -96,8 +98,9 @@ func (s *Server) ListFileShares(c *gin.Context) {
 }
 
 func (s *Server) ListUserShares(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -111,8 +114,9 @@ func (s *Server) ListUserShares(c *gin.Context) {
 }
 
 func (s *Server) ListExpiredUserShares(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -126,8 +130,9 @@ func (s *Server) ListExpiredUserShares(c *gin.Context) {
 }
 
 func (s *Server) RevokeShareLink(c *gin.Context) {
-	userID, ok := requestUserID(c)
-	if !ok {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 

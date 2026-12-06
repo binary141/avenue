@@ -13,6 +13,17 @@ const (
 	ClientTypeMobile = "mobile"
 )
 
+// sessionSelect is the column list and FROM/JOIN clause scanSession reads;
+// append a WHERE clause.
+const sessionSelect = `s.id, s.uuid, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
+	FROM sessions s
+	JOIN session_types st ON st.id = s.session_type_id `
+
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
 type Session struct {
 	ID         int64     `json:"id"`
 	SessionID  string    `json:"-"`
@@ -45,17 +56,6 @@ func CreateSession(userId int64, userAgent, ipAddress, clientType string, window
 		RETURNING id, created_at
 	`, s.SessionID, s.ExpiresAt, s.IsValid, s.UserId, s.UserAgent, s.IPAddress, s.ClientType).Scan(&s.ID, &s.CreatedAt)
 	return s, err
-}
-
-// sessionSelect is the column list and FROM/JOIN clause scanSession reads;
-// append a WHERE clause.
-const sessionSelect = `s.id, s.uuid, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
-	FROM sessions s
-	JOIN session_types st ON st.id = s.session_type_id `
-
-// rowScanner is satisfied by both *sql.Row and *sql.Rows.
-type rowScanner interface {
-	Scan(dest ...any) error
 }
 
 func scanSession(row rowScanner) (Session, error) {

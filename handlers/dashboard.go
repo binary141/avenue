@@ -17,7 +17,9 @@ func (s *Server) DashboardInfo(c *gin.Context) {
 	if err == nil {
 		user, err := db.GetUserByIDStr(userID)
 		if err == nil && user.Quota > 0 {
-			// An over-quota user gets 0, never a negative size.
+			// maxFileSize is the largest single upload allowed, so an over-quota user
+			// gets 0, never a negative size. The UI shows how far over they are from
+			// their quota and used space.
 			maxFileSize, _ = computeUploadLimit(user.Quota, user.SpaceUsed, serverMax)
 		}
 	}

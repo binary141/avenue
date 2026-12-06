@@ -14,7 +14,7 @@ import (
 // that doesn't exist — gets a 404 so folder ids can't be probed; a user who
 // can see it but not do this to it gets a 403. On failure it writes the
 // response and returns ok=false; otherwise it returns the user's access level.
-func requireFolderAccess(c *gin.Context, folderID, userID string, minAccess int) (level int, ok bool) {
+func requireFolderAccess(c *gin.Context, folderID, userID string, minAccess int) (int, bool) {
 	level, err := db.FolderAccess(folderID, userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not check folder access", err)
@@ -24,7 +24,7 @@ func requireFolderAccess(c *gin.Context, folderID, userID string, minAccess int)
 }
 
 // requireFileAccess is requireFolderAccess for a file.
-func requireFileAccess(c *gin.Context, fileID, userID string, minAccess int) (level int, ok bool) {
+func requireFileAccess(c *gin.Context, fileID, userID string, minAccess int) (int, bool) {
 	level, err := db.FileAccess(fileID, userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not check file access", err)
@@ -53,7 +53,7 @@ func checkAccess(c *gin.Context, level, minAccess int, kind string) bool {
 // folder shared with the caller — the file lives in the owner's tree, so it's
 // recorded as theirs and counts against their quota, not the uploader's.
 // On failure it writes the response and returns ok=false.
-func resolveUploadOwner(c *gin.Context, userID, parent string) (ownerID int64, ok bool) {
+func resolveUploadOwner(c *gin.Context, userID, parent string) (int64, bool) {
 	if parent == "" {
 		id, err := strconv.ParseInt(userID, 10, 64)
 		if err != nil {

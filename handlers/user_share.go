@@ -114,12 +114,11 @@ func (s *Server) listUserShares(c *gin.Context, resourceType, resourceID string)
 		return
 	}
 
-	var shares []sdk.UserShare
+	listShares := db.ListUserSharesForFile
 	if resourceType == sdk.FolderItemTypeFolder {
-		shares, err = db.ListUserSharesForFolder(resourceID)
-	} else {
-		shares, err = db.ListUserSharesForFile(resourceID)
+		listShares = db.ListUserSharesForFolder
 	}
+	shares, err := listShares(resourceID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not list shares", err)
 		return

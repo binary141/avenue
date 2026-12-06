@@ -11,7 +11,18 @@ import (
 	"avenue/backend/sweeper"
 )
 
+const listenAddr = ":8080"
+
 var frontendFS embed.FS
+
+func configureEmail() {
+	sender, err := email.NewSESSender()
+	if err != nil {
+		logger.Warnf("email sender not configured: %v", err)
+		return
+	}
+	email.Default = sender
+}
 
 func main() {
 	if err := db.Connect(); err != nil {
@@ -28,17 +39,12 @@ func main() {
 		logger.Warnf("upsert root user: %v", err)
 	}
 
-	sender, err := email.NewSESSender()
-	if err != nil {
-		logger.Warnf("email sender not configured: %v", err)
-	} else {
-		email.Default = sender
-	}
+	configureEmail()
 
 	server := handlers.SetupServer()
 
 	if err := shared.CheckBlobRootWritable(server.FS()); err != nil {
-		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv("UPLOAD_DIR", "./avenuectl/temp/"), err)
+		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR), err)
 		return
 	}
 
@@ -52,8 +58,7 @@ func main() {
 		server.ServeUI(frontendFS)
 	}
 
-	// Start the server
-	if err := server.Run(":8080"); err != nil {
+	if err := server.Run(listenAddr); err != nil {
 		logger.Errorf("server exited: %v", err)
 	}
 }

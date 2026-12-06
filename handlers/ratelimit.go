@@ -59,15 +59,29 @@ func (l *slidingWindowLimiter) reset(key string) {
 	delete(l.events, key)
 }
 
+const (
+	loginIPMaxAttempts = 20
+	loginIPWindow      = time.Minute
+
+	loginEmailMaxAttempts = 5
+	loginEmailWindow      = 15 * time.Minute
+
+	forgotPasswordIPMaxAttempts = 5
+	forgotPasswordIPWindow      = 15 * time.Minute
+
+	forgotPasswordEmailMaxAttempts = 3
+	forgotPasswordEmailWindow      = time.Hour
+)
+
 // Separate IP and per-account limiters: the IP limiter slows down a single
 // attacker, while the per-account limiter stops credential-stuffing spread
 // across many source IPs from ever locking onto one account.
 var (
-	loginIPLimiter    = newSlidingWindowLimiter(20, time.Minute)
-	loginEmailLimiter = newSlidingWindowLimiter(5, 15*time.Minute)
+	loginIPLimiter    = newSlidingWindowLimiter(loginIPMaxAttempts, loginIPWindow)
+	loginEmailLimiter = newSlidingWindowLimiter(loginEmailMaxAttempts, loginEmailWindow)
 
-	forgotPasswordIPLimiter    = newSlidingWindowLimiter(5, 15*time.Minute)
-	forgotPasswordEmailLimiter = newSlidingWindowLimiter(3, time.Hour)
+	forgotPasswordIPLimiter    = newSlidingWindowLimiter(forgotPasswordIPMaxAttempts, forgotPasswordIPWindow)
+	forgotPasswordEmailLimiter = newSlidingWindowLimiter(forgotPasswordEmailMaxAttempts, forgotPasswordEmailWindow)
 )
 
 func normalizeEmailKey(email string) string {

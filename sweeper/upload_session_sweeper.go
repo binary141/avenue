@@ -17,9 +17,9 @@ import (
 
 const (
 	uploadSessionRetentionEnvKey  = "UPLOAD_SESSION_RETENTION"
-	defaultUploadSessionRetention = "48h"
+	defaultUploadSessionRetention = 48 * time.Hour
 	uploadSessionIntervalEnvKey   = "UPLOAD_SESSION_SWEEP_INTERVAL"
-	defaultUploadSessionInterval  = "1h"
+	defaultUploadSessionInterval  = time.Hour
 )
 
 // StartUploadSessionSweeper launches a background goroutine that purges
@@ -30,7 +30,15 @@ func StartUploadSessionSweeper(fs afero.Fs) {
 	interval := shared.GetEnvDuration(uploadSessionIntervalEnvKey, defaultUploadSessionInterval)
 	retention := shared.GetEnvDuration(uploadSessionRetentionEnvKey, defaultUploadSessionRetention)
 
-	runEvery("upload session sweeper", interval, func() { sweepUploadSessions(fs, retention) })
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		sweepUploadSessions(fs, retention)
+		for range ticker.C {
+			sweepUploadSessions(fs, retention)
+		}
+	}()
 }
 
 func sweepUploadSessions(fs afero.Fs, retention time.Duration) {

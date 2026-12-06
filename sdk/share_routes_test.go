@@ -132,7 +132,9 @@ func TestCreateShareLinkOmitsUnsetExpiry(t *testing.T) {
 
 			var got map[string]any
 			c, done := recordingServer(t, func(r *http.Request, body []byte) {
-				_ = json.Unmarshal(body, &got)
+				if err := json.Unmarshal(body, &got); err != nil {
+					t.Errorf("decode request body %q: %v", body, err)
+				}
 			})
 			defer done()
 
@@ -215,7 +217,10 @@ func TestUploadToSharedFolder(t *testing.T) {
 				}
 				defer func() { _ = file.Close() }()
 				gotFilename = hdr.Filename
-				b, _ := io.ReadAll(file)
+				b, err := io.ReadAll(file)
+				if err != nil {
+					t.Errorf("read uploaded file: %v", err)
+				}
 				gotContent = string(b)
 				w.WriteHeader(http.StatusCreated)
 			}))

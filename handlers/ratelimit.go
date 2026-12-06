@@ -20,6 +20,17 @@ const (
 	forgotPasswordEmailWindow      = time.Hour
 )
 
+// Separate IP and per-account limiters: the IP limiter slows down a single
+// attacker, while the per-account limiter stops credential-stuffing spread
+// across many source IPs from ever locking onto one account.
+var (
+	loginIPLimiter    = newSlidingWindowLimiter(loginIPMaxAttempts, loginIPWindow)
+	loginEmailLimiter = newSlidingWindowLimiter(loginEmailMaxAttempts, loginEmailWindow)
+
+	forgotPasswordIPLimiter    = newSlidingWindowLimiter(forgotPasswordIPMaxAttempts, forgotPasswordIPWindow)
+	forgotPasswordEmailLimiter = newSlidingWindowLimiter(forgotPasswordEmailMaxAttempts, forgotPasswordEmailWindow)
+)
+
 // slidingWindowLimiter counts recent events per key and rejects once a key
 // exceeds max events within window. It's process-local (no shared store),
 // which is sufficient for Avenue's single-instance deployment model and
@@ -65,11 +76,7 @@ func (l *slidingWindowLimiter) allow(key string) bool {
 	}
 
 	if len(kept) >= l.max {
-		if len(kept) == 0 {
-			delete(l.events, key)
-		} else {
-			l.events[key] = kept
-		}
+		l.events[key] = kept
 		return false
 	}
 
@@ -94,17 +101,6 @@ func (l *slidingWindowLimiter) reset(key string) {
 	defer l.mu.Unlock()
 	delete(l.events, key)
 }
-
-// Separate IP and per-account limiters: the IP limiter slows down a single
-// attacker, while the per-account limiter stops credential-stuffing spread
-// across many source IPs from ever locking onto one account.
-var (
-	loginIPLimiter    = newSlidingWindowLimiter(loginIPMaxAttempts, loginIPWindow)
-	loginEmailLimiter = newSlidingWindowLimiter(loginEmailMaxAttempts, loginEmailWindow)
-
-	forgotPasswordIPLimiter    = newSlidingWindowLimiter(forgotPasswordIPMaxAttempts, forgotPasswordIPWindow)
-	forgotPasswordEmailLimiter = newSlidingWindowLimiter(forgotPasswordEmailMaxAttempts, forgotPasswordEmailWindow)
-)
 
 func normalizeEmailKey(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))

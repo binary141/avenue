@@ -1,14 +1,11 @@
 package handlers
 
 import (
-	"bytes"
 	"crypto/rand"
 	"database/sql"
-	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,19 +20,18 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-//go:embed templates/user_created.html
-var userCreatedTmplFS embed.FS
+// errInvalidCredentials is returned by authorize for an unknown email or a
+// wrong password, which callers must not tell apart.
+var errInvalidCredentials = errors.New("invalid credentials")
 
-var userCreatedTmpl = template.Must(
-	template.New("user_created.html").ParseFS(userCreatedTmplFS, "templates/user_created.html"),
-)
+// dummyPasswordHash is compared against when an email is unknown, so a miss
+// costs the same bcrypt work as a hit and response time doesn't reveal which
+// emails are registered.
+const dummyPasswordHash = "$2a$10$En3Sc1SUafdCuiJkeqpQ/eFlYNEGbXCfMFZePoJzWEqEeah/INmPW" // bcrypt of a throwaway password, cost 10
 
-func userCreatedHTML(setPasswordURL string) string {
-	var buf bytes.Buffer
-	if err := userCreatedTmpl.Execute(&buf, setPasswordURL); err != nil {
-		return setPasswordURL
-	}
-	return buf.String()
+// profilePath is bound from the :userID route param, when the route has one.
+type profilePath struct {
+	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
 }
 
 func (s *Server) LoginMeta(c *gin.Context) {
@@ -111,27 +107,12 @@ func (s *Server) login(c *gin.Context, clientType string) {
 	})
 }
 
-// errInvalidCredentials is returned by authorize for an unknown email or a
-// wrong password, which callers must not tell apart.
-var errInvalidCredentials = errors.New("invalid credentials")
-
-// dummyPasswordHash is compared against when an email is unknown, so a miss
-// costs the same bcrypt work as a hit and response time doesn't reveal which
-// emails are registered.
-var dummyPasswordHash = func() []byte {
-	h, err := bcrypt.GenerateFromPassword([]byte("avenue-dummy-password"), bcrypt.DefaultCost)
-	if err != nil {
-		panic(fmt.Sprintf("unable to generate dummy password hash: %v", err))
-	}
-	return h
-}()
-
 // authorize checks email and password. It returns errInvalidCredentials when
 // they don't match and any other error for a database failure.
 func (s *Server) authorize(email, password string) (sdk.User, error) {
 	user, err := db.GetUserByEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(password))
 		return sdk.User{}, errInvalidCredentials
 	}
 	if err != nil {
@@ -179,18 +160,15 @@ func (s *Server) Register(c *gin.Context) {
 		return
 	}
 
-	if !shared.IsValidEmail(req.Email) {
-		respond(c, http.StatusBadRequest, "", errors.New("email is not valid"))
-		return
-	}
-
+	// The users table's unique constraint is case sensitive, so this check is
+	// what keeps emails unique regardless of case.
 	isUnique, err := db.IsUniqueEmail(req.Email)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 	if !isUnique {
-		respond(c, http.StatusConflict, "", errEmailExists)
+		respond(c, http.StatusConflict, "", db.ErrEmailTaken)
 		return
 	}
 
@@ -203,7 +181,7 @@ func (s *Server) Register(c *gin.Context) {
 	isAdmin := false
 	u, err := db.CreateUser(req.Email, string(hashedPass), req.FirstName, req.LastName, isAdmin)
 	if errors.Is(err, db.ErrEmailTaken) {
-		respond(c, http.StatusConflict, "", errEmailExists)
+		respond(c, http.StatusConflict, "", err)
 		return
 	}
 	if err != nil {
@@ -225,23 +203,9 @@ func (s *Server) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, u)
 }
 
-// adminCallerKey is the gin context key under which adminRequired stores the
-// authenticated admin (an sdk.User) for handlers that need the caller.
-const adminCallerKey = "adminCaller"
-
-// errEmailExists is returned when an email address is already taken.
-var errEmailExists = db.ErrEmailTaken
-
-// Sentinel errors for profile update rules, so the handler can map each to a
-// status code.
-var (
-	errEditOtherUserForbidden = errors.New("only admin users can edit another user's information")
-	errLastAdmin              = errors.New("application requires at least one admin user")
-)
-
 // adminRequired is route-level middleware that confirms the authenticated
 // caller is an admin: 401 if there is no authenticated user, 403 if the
-// caller isn't an admin. It stores the caller under adminCallerKey.
+// caller isn't an admin.
 func (s *Server) adminRequired(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
@@ -260,8 +224,29 @@ func (s *Server) adminRequired(c *gin.Context) {
 		return
 	}
 
-	c.Set(adminCallerKey, u)
 	c.Next()
+}
+
+// hashNewPassword hashes password. When none is given (an invited user will
+// replace it via the set-password link) it hashes a random placeholder.
+func hashNewPassword(password *string) (string, error) {
+	plain := ""
+	if password != nil {
+		plain = *password
+	}
+	if password == nil {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return "", fmt.Errorf("generate password: %w", err)
+		}
+		plain = hex.EncodeToString(b)
+	}
+
+	hashed, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("hash password: %w", err)
+	}
+	return string(hashed), nil
 }
 
 func (s *Server) CreateUser(c *gin.Context) {
@@ -272,18 +257,15 @@ func (s *Server) CreateUser(c *gin.Context) {
 		return
 	}
 
-	if !req.SendEmail && req.Password == nil {
-		respond(c, http.StatusBadRequest, "", errors.New("password is required when not sending an invite email"))
-		return
-	}
-
+	// The users table's unique constraint is case sensitive, so this check is
+	// what keeps emails unique regardless of case.
 	isUnique, err := db.IsUniqueEmail(req.Email)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 	if !isUnique {
-		respond(c, http.StatusConflict, "", errEmailExists)
+		respond(c, http.StatusConflict, "", db.ErrEmailTaken)
 		return
 	}
 
@@ -298,29 +280,15 @@ func (s *Server) CreateUser(c *gin.Context) {
 		}
 	}
 
-	// When sending an invite email the admin doesn't set a password — generate a
-	// random placeholder that the user will replace via the set-password link.
-	password := ""
-	if req.Password != nil {
-		password = *req.Password
-	} else {
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			respond(c, http.StatusInternalServerError, "", fmt.Errorf("generate password: %w", err))
-			return
-		}
-		password = hex.EncodeToString(b)
-	}
-
-	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hashed, err := hashNewPassword(req.Password)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "", fmt.Errorf("hash password: %w", err))
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	nu, err := db.CreateUser(req.Email, string(hashed), req.FirstName, req.LastName, req.IsAdmin)
+	nu, err := db.CreateUser(req.Email, hashed, req.FirstName, req.LastName, req.IsAdmin)
 	if errors.Is(err, db.ErrEmailTaken) {
-		respond(c, http.StatusConflict, "", errEmailExists)
+		respond(c, http.StatusConflict, "", err)
 		return
 	}
 	if err != nil {
@@ -376,49 +344,12 @@ func (s *Server) GetProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, u)
 }
 
-// validateProfileUpdate checks the authorization/validation rules for a
-// profile update against already-fetched state: whether the caller may edit
-// this target, whether the new email conflicts with another account, whether
-// a current password was supplied when required, and whether demoting an
-// admin would leave the app with none. It does not verify the current
-// password's hash — that still requires bcrypt and the target's stored hash,
-// so it stays in the handler.
-func validateProfileUpdate(callerID string, callerIsAdmin bool, req sdk.UpdateProfileRequest, emailConflict bool, hasOtherAdmins bool) error {
-	targetID := strconv.FormatInt(req.ID, 10)
-
-	if targetID != callerID && !callerIsAdmin {
-		return errEditOtherUserForbidden
-	}
-
-	if req.Email != nil && emailConflict {
-		return errEmailExists
-	}
-
-	if req.Password != nil && targetID == callerID {
-		if req.CurrentPassword == nil || *req.CurrentPassword == "" {
-			return errors.New("current password is required")
-		}
-	}
-
-	if req.IsAdmin != nil && callerIsAdmin && !hasOtherAdmins && !*req.IsAdmin {
-		return errLastAdmin
-	}
-
-	return nil
-}
-
-// profilePath is bound from the :userID route param, when the route has one.
-type profilePath struct {
-	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
-}
-
 // UpdateProfile serves PUT /user/profile and PATCH /user/:userID. The target
 // is always the user named in the route when there is one; a body id that
 // disagrees with it is rejected rather than silently preferred. Callers may
 // edit themselves, admins anyone.
 func (s *Server) UpdateProfile(c *gin.Context) {
-	ctx := c.Request.Context()
-	userID, err := shared.GetUserIDFromContext(ctx)
+	callerIDStr, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
 		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
 		return
@@ -441,61 +372,66 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	u, err := db.GetUserByIDStr(userID)
+	caller, err := db.GetUserByIDStr(callerIDStr)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get user: %w", err))
 		return
 	}
 
-	updatingUser, err := db.GetUserByID(req.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Without admin rights this must not reveal which ids exist.
-		if !u.IsAdmin {
-			respond(c, http.StatusForbidden, "", errEditOtherUserForbidden)
-			return
-		}
-		respond(c, http.StatusNotFound, "", errors.New("user not found"))
-		return
-	}
-	if err != nil {
+	target, err := db.GetUserByID(req.ID)
+	isMissing := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !isMissing {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get target user: %w", err))
 		return
 	}
 
-	var emailConflict bool
-	if req.Email != nil && !strings.EqualFold(*req.Email, updatingUser.Email) {
+	// A non-admin gets the same answer for another user's id and for an id
+	// that doesn't exist, so this can't be used to find out which ids exist.
+	isSelf := !isMissing && target.ID == caller.ID
+	if !isSelf && !caller.IsAdmin {
+		respond(c, http.StatusForbidden, "", errors.New("only admin users can edit another user's information"))
+		return
+	}
+	if isMissing {
+		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
+
+	// The users table's unique constraint is case sensitive, so this check is
+	// what keeps emails unique regardless of case.
+	if req.Email != nil && !strings.EqualFold(*req.Email, target.Email) {
 		isUnique, err := db.IsUniqueEmail(*req.Email)
 		if err != nil {
 			respond(c, http.StatusInternalServerError, "", err)
 			return
 		}
-		emailConflict = !isUnique
-	}
-
-	var hasOtherAdmins bool
-	if req.IsAdmin != nil && u.IsAdmin {
-		hasOtherAdmins, err = db.HasOtherAdmins(updatingUser)
-		if err != nil {
-			respond(c, http.StatusInternalServerError, "", fmt.Errorf("check for other admins: %w", err))
+		if !isUnique {
+			respond(c, http.StatusConflict, "", db.ErrEmailTaken)
 			return
 		}
 	}
 
-	if err := validateProfileUpdate(userID, u.IsAdmin, req, emailConflict, hasOtherAdmins); err != nil {
-		status := http.StatusBadRequest
-		switch {
-		case errors.Is(err, errEmailExists), errors.Is(err, errLastAdmin):
-			status = http.StatusConflict
-		case errors.Is(err, errEditOtherUserForbidden):
-			status = http.StatusForbidden
-		}
-		respond(c, status, "", err)
+	if req.Password != nil && isSelf && (req.CurrentPassword == nil || *req.CurrentPassword == "") {
+		respond(c, http.StatusBadRequest, "", errors.New("current password is required"))
 		return
+	}
+
+	isDemotion := req.IsAdmin != nil && !*req.IsAdmin
+	if isDemotion && caller.IsAdmin {
+		hasOtherAdmins, err := db.HasOtherAdmins(target)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", fmt.Errorf("check for other admins: %w", err))
+			return
+		}
+		if !hasOtherAdmins {
+			respond(c, http.StatusConflict, "", errors.New("application requires at least one admin user"))
+			return
+		}
 	}
 
 	// Only admins may change these.
 	update := db.UserUpdate{Email: req.Email, FirstName: req.FirstName, LastName: req.LastName}
-	if u.IsAdmin {
+	if caller.IsAdmin {
 		update.IsAdmin = req.IsAdmin
 		update.Quota = req.Quota
 	}
@@ -504,8 +440,8 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 	if req.Password != nil {
 		// Only require the current password when users change their own password;
 		// admins resetting another user's password don't know it and shouldn't need to.
-		if strconv.FormatInt(req.ID, 10) == userID {
-			if err := bcrypt.CompareHashAndPassword([]byte(updatingUser.Password), []byte(*req.CurrentPassword)); err != nil {
+		if isSelf {
+			if err := bcrypt.CompareHashAndPassword([]byte(target.Password), []byte(*req.CurrentPassword)); err != nil {
 				respond(c, http.StatusUnauthorized, "", errors.New("current password is incorrect"))
 				return
 			}
@@ -520,7 +456,7 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 
 	updatedUser, err := db.UpdateUser(req.ID, update)
 	if errors.Is(err, db.ErrEmailTaken) {
-		respond(c, http.StatusConflict, "", errEmailExists)
+		respond(c, http.StatusConflict, "", err)
 		return
 	}
 	if err != nil {
@@ -533,7 +469,14 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 			respond(c, http.StatusInternalServerError, "", fmt.Errorf("update password: %w", err))
 			return
 		}
-		s.revokeSessionsAfterPasswordChange(c, updatedUser.ID, strconv.FormatInt(updatedUser.ID, 10) == userID)
+
+		// Sessions opened with the old password are signed out. An admin
+		// resetting someone else's password has no session of that user to keep.
+		if isSelf {
+			revokeOtherSessions(c, updatedUser.ID)
+		} else if err := db.DeleteSessionsForUser(updatedUser.ID); err != nil {
+			logger.Errorf("revoke sessions after admin password change: %v", err)
+		}
 	}
 
 	c.JSON(http.StatusOK, updatedUser)
@@ -576,28 +519,20 @@ func (s *Server) UpdatePassword(c *gin.Context) {
 		return
 	}
 
-	s.revokeSessionsAfterPasswordChange(c, u.ID, true)
+	revokeOtherSessions(c, u.ID)
 
 	c.JSON(http.StatusOK, u)
 }
 
-// revokeSessionsAfterPasswordChange signs out sessions that were opened with
-// the old password: every other session when users change their own password,
-// all of them when an admin changes someone else's. Failures are only logged
-// because the password change itself already succeeded.
-func (s *Server) revokeSessionsAfterPasswordChange(c *gin.Context, targetID int64, isSelf bool) {
-	if !isSelf {
-		if err := db.DeleteSessionsForUser(targetID); err != nil {
-			logger.Errorf("revoke sessions after admin password change: %v", err)
-		}
-		return
-	}
-
+// revokeOtherSessions signs out every session of userID except the one making
+// this request. Failures are only logged because the password change that
+// calls it already succeeded.
+func revokeOtherSessions(c *gin.Context, userID int64) {
 	currentSessionID, err := shared.GetSessionIDFromContext(c.Request.Context())
 	if err != nil {
 		return
 	}
-	if err := db.DeleteOtherSessions(targetID, currentSessionID); err != nil {
+	if err := db.DeleteOtherSessions(userID, currentSessionID); err != nil {
 		logger.Errorf("revoke other sessions after password change: %v", err)
 	}
 }
@@ -614,7 +549,7 @@ func sendInviteEmail(userID int64, userEmail, baseURL string) {
 	if err := email.Send(email.Message{
 		To:      userEmail,
 		Subject: "Your Avenue account has been created",
-		HTML:    userCreatedHTML(setPasswordURL),
+		HTML:    renderEmailHTML("user_created.html", setPasswordURL),
 		Text:    "An administrator has created an Avenue account for you.\n\nClick the link below to set your password:\n\n" + setPasswordURL + "\n\nThis link expires in 1 hour.",
 	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
 		logger.Errorf("email(user created): %v", err)

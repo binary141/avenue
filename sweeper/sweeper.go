@@ -18,9 +18,12 @@ import (
 
 const (
 	retentionEnvKey      = "TRASH_RETENTION"
-	defaultRetention     = "720h" // 30 days
+	defaultRetention     = 720 * time.Hour // 30 days
 	intervalEnvKey       = "TRASH_SWEEP_INTERVAL"
-	defaultSweepInterval = "5m"
+	defaultSweepInterval = 5 * time.Minute
+
+	sessionSweepIntervalEnvKey  = "SESSION_SWEEP_INTERVAL"
+	defaultSessionSweepInterval = time.Hour
 )
 
 // Retention returns the configured trash retention period — how long an
@@ -38,7 +41,43 @@ func Start(fs afero.Fs) {
 	interval := shared.GetEnvDuration(intervalEnvKey, defaultSweepInterval)
 	retention := Retention()
 
-	runEvery("trash sweeper", interval, func() { sweep(fs, retention) })
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		sweep(fs, retention)
+		for range ticker.C {
+			sweep(fs, retention)
+		}
+	}()
+}
+
+// StartSessionSweeper launches a background goroutine that deletes expired
+// or invalidated sessions on a fixed interval, configurable via the
+// SESSION_SWEEP_INTERVAL env var (a Go duration string; default "1h").
+func StartSessionSweeper() {
+	interval := shared.GetEnvDuration(sessionSweepIntervalEnvKey, defaultSessionSweepInterval)
+
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		sweepSessions()
+		for range ticker.C {
+			sweepSessions()
+		}
+	}()
+}
+
+func sweepSessions() {
+	removed, err := db.DeleteExpiredSessions()
+	if err != nil {
+		logger.Errorf("session sweeper: delete expired sessions: %v", err)
+		return
+	}
+	if removed > 0 {
+		logger.Infof("session sweeper: removed %d expired session(s)", removed)
+	}
 }
 
 func sweep(fs afero.Fs, retention time.Duration) {
@@ -47,6 +86,7 @@ func sweep(fs afero.Fs, retention time.Duration) {
 	folders, err := db.ListExpiredTrashedFolders(cutoff)
 	if err != nil {
 		logger.Errorf("trash sweeper: list expired folders: %v", err)
+		return
 	}
 	for _, folder := range folders {
 		files, err := db.PurgeFolder(folder.UUID, strconv.FormatInt(folder.OwnerID, 10))

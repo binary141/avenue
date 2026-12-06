@@ -35,6 +35,7 @@ func TestEmbeddedMigrationsDoNotManageTransactions(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestRequireEnvUnlessDev(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -65,6 +66,7 @@ func TestRequireEnvUnlessDev(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestConnectRefusesDefaultCredentialsOutsideDev(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("DB_USER", "")
@@ -76,6 +78,7 @@ func TestConnectRefusesDefaultCredentialsOutsideDev(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestUpsertRootUserRefusesDefaultCredentialsOutsideDev(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("ROOT_USER_EMAIL", "")

@@ -58,7 +58,7 @@ func run() error {
 
 	server.SetupRoutes()
 
-	if shared.GetEnv("APP_ENV", "production") == "production" {
+	if shared.IsProduction() {
 		if err := server.ServeUI(frontendFS); err != nil {
 			return fmt.Errorf("serve ui: %w", err)
 		}

@@ -422,7 +422,7 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	fileID := c.Param("fileID")
-	if _, ok := requireFileAccess(c, fileID, userID, db.AccessEditor); !ok {
+	if !requireFileAccess(c, fileID, userID, db.AccessEditor) {
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, fileID, userID, "file") {
@@ -430,7 +430,7 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if _, ok := requireFolderAccess(c, req.Parent, userID, db.AccessEditor); !ok {
+		if !requireFolderAccess(c, req.Parent, userID, db.AccessEditor) {
 			return
 		}
 	}
@@ -456,7 +456,7 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
-	if _, ok := requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor); !ok {
+	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
 		return
 	}
 
@@ -548,11 +548,6 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 	var req sdk.DownloadFilesZipRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
 		respond(c, http.StatusBadRequest, "invalid request", err)
-		return
-	}
-
-	if len(req.FileIDs) == 0 && len(req.FolderIDs) == 0 {
-		respond(c, http.StatusBadRequest, "no file or folder ids provided", nil)
 		return
 	}
 
@@ -724,7 +719,7 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	if _, ok := requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor); !ok {
+	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, c.Param("fileID"), userID, "file") {

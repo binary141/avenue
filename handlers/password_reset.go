@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"avenue/backend/db"
@@ -21,24 +20,25 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-//go:embed templates/forgot_password.html
-var forgotPasswordTmplFS embed.FS
-
-var forgotPasswordTmpl = template.Must(
-	template.New("forgot_password.html").ParseFS(forgotPasswordTmplFS, "templates/forgot_password.html"),
-)
-
-func forgotPasswordHTML(resetURL string) string {
-	var buf bytes.Buffer
-	if err := forgotPasswordTmpl.Execute(&buf, resetURL); err != nil {
-		return resetURL
-	}
-	return buf.String()
-}
-
 // errPublicBaseURLNotConfigured is returned when no trusted base URL for
 // outgoing links is available.
 var errPublicBaseURLNotConfigured = errors.New("PUBLIC_BASE_URL is not set and ALLOWED_ORIGINS has no entry to fall back to")
+
+//go:embed templates/*.html
+var emailTemplatesFS embed.FS
+
+var emailTemplates = template.Must(template.ParseFS(emailTemplatesFS, "templates/*.html"))
+
+// renderEmailHTML renders the named email template with link. On failure it
+// logs and returns "", which sends the email as plain text only.
+func renderEmailHTML(name, link string) string {
+	var buf bytes.Buffer
+	if err := emailTemplates.ExecuteTemplate(&buf, name, link); err != nil {
+		logger.Errorf("render email template %s: %v", name, err)
+		return ""
+	}
+	return buf.String()
+}
 
 // publicBaseURL returns the trusted origin used to build links in emails.
 // It must never come from the request: the Host header is client-controlled,
@@ -49,7 +49,7 @@ func publicBaseURL() (string, error) {
 	if base := strings.TrimRight(strings.TrimSpace(shared.GetEnv("PUBLIC_BASE_URL", "")), "/"); base != "" {
 		return base, nil
 	}
-	if origins := allowedOrigins(); len(origins) > 0 {
+	if origins := shared.GetEnvList(shared.ENVALLOWEDORIGINS); len(origins) > 0 {
 		return strings.TrimRight(origins[0], "/"), nil
 	}
 	return "", errPublicBaseURLNotConfigured
@@ -109,7 +109,7 @@ func sendForgotPasswordEmail(userEmail string) {
 	if err := email.Send(email.Message{
 		To:      user.Email,
 		Subject: "Reset your Avenue password",
-		HTML:    forgotPasswordHTML(resetURL),
+		HTML:    renderEmailHTML("forgot_password.html", resetURL),
 		Text:    "You requested a password reset for your Avenue account.\n\nClick the link below to set a new password:\n\n" + resetURL + "\n\nThis link expires in 1 hour. If you did not request this, you can safely ignore this email.",
 	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
 		logger.Errorf("email(forgot password): %v", err)
@@ -163,22 +163,21 @@ func (s *Server) ResetPassword(c *gin.Context) {
 }
 
 func (s *Server) AdminSendPasswordReset(c *gin.Context) {
-	caller, ok := c.Get(adminCallerKey)
-	callerUser, isUser := caller.(sdk.User)
-	if !ok || !isUser {
-		respond(c, http.StatusInternalServerError, "", errors.New("admin caller missing from context"))
+	var path struct {
+		UserID int64 `uri:"userID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid user id: %w", err))
 		return
 	}
 
-	targetID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("invalid user id"))
-		return
-	}
-
-	target, err := db.GetUserByID(targetID)
-	if err != nil {
+	target, err := db.GetUserByID(path.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
 		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get user: %w", err))
 		return
 	}
 
@@ -200,7 +199,7 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 	if err := email.Send(email.Message{
 		To:      target.Email,
 		Subject: "Reset your Avenue password",
-		HTML:    forgotPasswordHTML(resetURL),
+		HTML:    renderEmailHTML("forgot_password.html", resetURL),
 		Text:    "An administrator has sent you a password reset for your Avenue account.\n\nClick the link below to set a new password:\n\n" + resetURL + "\n\nThis link expires in 1 hour.",
 	}); err != nil {
 		if errors.Is(err, email.ErrNotConfigured) {
@@ -211,6 +210,6 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 		return
 	}
 
-	logger.Infof("admin password reset email sent: target=%d by=%d", target.ID, callerUser.ID)
+	logger.Infof("admin password reset email sent: target=%d", target.ID)
 	c.Status(http.StatusNoContent)
 }

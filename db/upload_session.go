@@ -11,6 +11,32 @@ import (
 	"github.com/google/uuid"
 )
 
+// ChunkRange is a byte range [Start, End) of a file that has already been
+// received for an in-progress upload session.
+type ChunkRange struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
+// ErrUploadIncomplete is returned by CompleteUploadSession when not every byte
+// of the upload has been received.
+var ErrUploadIncomplete = errors.New("upload is not complete")
+
+// ErrQuotaExceeded is returned by CompleteUploadSession when adding the file
+// would push its owner over their storage quota.
+var ErrQuotaExceeded = errors.New("storage quota exceeded")
+
+// UploadChunkState says how a chunk's byte range relates to what a session
+// has already recorded.
+type UploadChunkState int
+
+const (
+	// UploadChunkNew means no recorded range touches the chunk.
+	UploadChunkNew UploadChunkState = iota
+	// UploadChunkDuplicate means exactly this range was already recorded.
+	UploadChunkDuplicate
+)
+
 // ErrOverlappingChunk is returned by RecordUploadChunk when a chunk's byte
 // range partially overlaps a different range already recorded for the same
 // session — a sign of a misbehaving client, since honest retries always
@@ -65,13 +91,6 @@ func GetUploadSession(id string, userID int64) (*UploadSession, error) {
 		return nil, fmt.Errorf("unable to get upload session (id '%s'): %w", id, err)
 	}
 	return &s, nil
-}
-
-// ChunkRange is a byte range [Start, End) of a file that has already been
-// received for an in-progress upload session.
-type ChunkRange struct {
-	Start int64 `json:"start"`
-	End   int64 `json:"end"`
 }
 
 // RecordUploadChunk records that the byte range [start, end) has been
@@ -139,14 +158,6 @@ func RecordUploadChunk(id string, userID int64, start, end int64) (int64, error)
 	return total, tx.Commit()
 }
 
-// ErrUploadIncomplete is returned by CompleteUploadSession when not every byte
-// of the upload has been received.
-var ErrUploadIncomplete = errors.New("upload is not complete")
-
-// ErrQuotaExceeded is returned by CompleteUploadSession when adding the file
-// would push its owner over their storage quota.
-var ErrQuotaExceeded = errors.New("storage quota exceeded")
-
 // CompleteUploadSession atomically turns a finished upload session into a
 // file: it locks the session row (so a concurrent complete can't create the
 // file twice), re-checks that every byte arrived and that file.CreatedBy's
@@ -193,17 +204,6 @@ func CompleteUploadSession(id string, userID int64, file *sdk.File) error {
 
 	return tx.Commit()
 }
-
-// UploadChunkState says how a chunk's byte range relates to what a session
-// has already recorded.
-type UploadChunkState int
-
-const (
-	// UploadChunkNew means no recorded range touches the chunk.
-	UploadChunkNew UploadChunkState = iota
-	// UploadChunkDuplicate means exactly this range was already recorded.
-	UploadChunkDuplicate
-)
 
 // CheckUploadChunk reports whether [start, end) is new or an exact repeat of
 // a recorded range for session id, or returns ErrOverlappingChunk if it

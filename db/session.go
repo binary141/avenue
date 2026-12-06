@@ -73,13 +73,6 @@ func scanSession(row rowScanner) (Session, error) {
 	return s, nil
 }
 
-func getSessionByToken(token string) (Session, error) {
-	return scanSession(DB.QueryRow(
-		`SELECT `+sessionSelect+` WHERE s.uuid = $1`,
-		token,
-	))
-}
-
 // ListSessionsForUser returns the user's active (valid, unexpired) sessions,
 // most recently created first.
 func ListSessionsForUser(userID int64) ([]Session, error) {
@@ -119,7 +112,7 @@ func DeleteSessionByIDForUser(id, userID int64) error {
 // database failures return an error, so callers can tell "log in again" from
 // "the database is down".
 func IsValidSession(token string) (Session, bool, error) {
-	s, err := getSessionByToken(token)
+	s, err := scanSession(DB.QueryRow(`SELECT `+sessionSelect+` WHERE s.uuid = $1`, token))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, false, nil
 	}
@@ -129,15 +122,16 @@ func IsValidSession(token string) (Session, bool, error) {
 	return s, s.IsValid && s.ExpiresAt >= time.Now().Unix(), nil
 }
 
-func UpdateSession(session Session) (Session, error) {
+// UpdateSession saves the session's new expiry.
+func UpdateSession(session Session) error {
 	_, err := DB.Exec(
 		`UPDATE sessions SET expires_at=$2 WHERE id=$1`,
 		session.ID, session.ExpiresAt,
 	)
 	if err != nil {
-		return session, fmt.Errorf("unable to update session: %w", err)
+		return fmt.Errorf("unable to update session: %w", err)
 	}
-	return session, nil
+	return nil
 }
 
 func DeleteSession(token string) error {
@@ -169,7 +163,9 @@ func DeleteSessionsForUser(userID int64) error {
 }
 
 // DeleteExpiredSessions removes every session that is expired or has been
-// marked invalid, and returns how many rows were removed.
+// marked invalid, and returns how many rows were removed. Both conditions
+// remove the row independently, so the OR here is a plain union and not a
+// nullable-filter pattern.
 func DeleteExpiredSessions() (int64, error) {
 	res, err := DB.Exec(`DELETE FROM sessions WHERE expires_at < $1 OR is_valid = false`, time.Now().Unix())
 	if err != nil {

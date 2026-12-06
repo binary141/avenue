@@ -6,6 +6,7 @@ package sdk
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -93,6 +94,17 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("avenue: %d", e.StatusCode)
 }
 
+// decodeAPIError builds the *APIError for a non-2xx response. A body that
+// isn't the expected JSON (e.g. an HTML page from a proxy) is reported in the
+// message instead of being dropped; an empty body just leaves it blank.
+func decodeAPIError(resp *http.Response) *APIError {
+	apiErr := &APIError{StatusCode: resp.StatusCode}
+	if err := json.NewDecoder(resp.Body).Decode(apiErr); err != nil && !errors.Is(err, io.EOF) {
+		apiErr.Message = fmt.Sprintf("unreadable error response body: %v", err)
+	}
+	return apiErr
+}
+
 // request performs an HTTP request against the Avenue API. body is JSON
 // marshaled when non-nil; out is JSON unmarshaled from the response body
 // when non-nil. Callers get back an *APIError for non-2xx responses.
@@ -124,9 +136,7 @@ func (c *Client) request(h http.Header, method, path string, body any, out any) 
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 300 {
-		apiErr := &APIError{StatusCode: resp.StatusCode}
-		_ = json.NewDecoder(resp.Body).Decode(apiErr)
-		return apiErr
+		return decodeAPIError(resp)
 	}
 
 	if out == nil {
@@ -161,9 +171,7 @@ func (c *Client) rawRequest(h http.Header, method, path string, body io.Reader, 
 
 	if resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
-		apiErr := &APIError{StatusCode: resp.StatusCode}
-		_ = json.NewDecoder(resp.Body).Decode(apiErr)
-		return nil, apiErr
+		return nil, decodeAPIError(resp)
 	}
 
 	return resp, nil

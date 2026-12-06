@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,12 +48,7 @@ func downloadBytes(t *testing.T, client *sdk.Client, h http.Header, id string) [
 	if err != nil {
 		t.Fatalf("DownloadFile: %v", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read download: %v", err)
-	}
-	return body
+	return readBody(t, resp)
 }
 
 func TestInitUploadValidation(t *testing.T) {
@@ -477,18 +471,14 @@ func TestUploadSessionSweeperRemovesAbandonedSession(t *testing.T) {
 		t.Fatalf("GetUploadStatus right after init: %v", err)
 	}
 
-	deadline := time.Now().Add(sweepTimeout)
-	for {
+	waitUntil(t, sweepTimeout, sweepPoll, "the sweeper to remove the abandoned upload session", func() bool {
 		_, err := client.GetUploadStatus(h, session.UploadID)
-		if err != nil {
-			wantStatus(t, "status of swept session", err, http.StatusNotFound)
-			return
+		if err == nil {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for the sweeper to remove the abandoned upload session", sweepTimeout)
-		}
-		time.Sleep(sweepPoll)
-	}
+		wantStatus(t, "status of swept session", err, http.StatusNotFound)
+		return true
+	})
 }
 
 // Quota is enforced when the upload starts, against the remaining space, and

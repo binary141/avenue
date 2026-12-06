@@ -16,7 +16,6 @@ import (
 // non-empty it is placed in the request context the way the session
 // middleware does; otherwise the request is anonymous.
 func newShareTestRouter(method, path string, handler gin.HandlerFunc, userID string) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		if userID != "" {
@@ -88,7 +87,6 @@ func TestSharingFeatureFlagMiddleware(t *testing.T) {
 			t.Setenv("ENABLE_FOLDER_SHARING", "")
 			t.Setenv(tt.envKey, tt.envVal)
 
-			gin.SetMode(gin.TestMode)
 			r := gin.New()
 			r.GET("/x", tt.middleware, func(c *gin.Context) { c.Status(http.StatusOK) })
 
@@ -103,7 +101,6 @@ func TestSharingFeatureFlagMiddleware(t *testing.T) {
 		t.Setenv("ENABLE_FILE_SHARING", "true")
 		t.Setenv("ENABLE_FOLDER_SHARING", "")
 
-		gin.SetMode(gin.TestMode)
 		r := gin.New()
 		r.GET("/x", s.folderSharingRequired, func(c *gin.Context) { c.Status(http.StatusOK) })
 

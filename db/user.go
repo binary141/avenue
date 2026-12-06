@@ -14,6 +14,17 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// UserUpdate holds the profile fields UpdateUser may change; a nil field is
+// left as is. The password is deliberately absent: use UpdatePassword, so a
+// profile edit built from a stale read can never write an old hash back.
+type UserUpdate struct {
+	Email     *string
+	FirstName *string
+	LastName  *string
+	IsAdmin   *bool
+	Quota     *int64
+}
+
 // pgUniqueViolation is the SQLSTATE Postgres reports for a unique constraint
 // violation.
 const pgUniqueViolation = "23505"
@@ -77,7 +88,7 @@ func GetUsers() ([]sdk.User, error) {
 	}
 	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
-	var users []sdk.User
+	users := make([]sdk.User, 0)
 	for rows.Next() {
 		var u sdk.User
 		if err := rows.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt); err != nil {
@@ -101,17 +112,6 @@ func CreateUser(email, password, firstName, lastName string, isAdmin bool) (sdk.
 		return u, fmt.Errorf("unable to create user: %w", wrapEmailTaken(err))
 	}
 	return u, nil
-}
-
-// UserUpdate holds the profile fields UpdateUser may change; a nil field is
-// left as is. The password is deliberately absent: use UpdatePassword, so a
-// profile edit built from a stale read can never write an old hash back.
-type UserUpdate struct {
-	Email     *string
-	FirstName *string
-	LastName  *string
-	IsAdmin   *bool
-	Quota     *int64
 }
 
 // UpdateUser applies only the non-nil fields of update to user id and returns
@@ -244,12 +244,9 @@ func UpdateUsage(userID int64, delta int64) error {
 // UpsertRootUser creates the admin account from env vars if it doesn't already exist.
 // If ROOT_USER_RESET=true is set, the root user's password is also updated on startup.
 func UpsertRootUser() error {
-	email, err := requireEnvUnlessDev("ROOT_USER_EMAIL", "root@gmail.com")
-	if err != nil {
-		return fmt.Errorf("root user: %w", err)
-	}
-	password, err := requireEnvUnlessDev("ROOT_USER_PASSWORD", "password")
-	if err != nil {
+	email, emailErr := requireEnvUnlessDev("ROOT_USER_EMAIL", "root@gmail.com")
+	password, passwordErr := requireEnvUnlessDev("ROOT_USER_PASSWORD", "password")
+	if err := errors.Join(emailErr, passwordErr); err != nil {
 		return fmt.Errorf("root user: %w", err)
 	}
 
@@ -285,7 +282,6 @@ func UpsertRootUser() error {
 		if err != nil {
 			return fmt.Errorf("unable to upsert root user: %w", err)
 		}
-		return nil
 	}
 
 	return nil

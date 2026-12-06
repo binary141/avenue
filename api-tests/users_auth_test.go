@@ -19,7 +19,9 @@ const (
 	// Session windows the server grants (handlers.SessionRollingWindow and
 	// handlers.MobileSessionRollingWindow). api-tests only use the SDK, so
 	// they're restated here.
-	// The login limiter allows 20 logins a minute per IP.
+	// Fallback for servers running the default per-IP login limit of 20 a
+	// minute; set LOGIN_IP_MAX_ATTEMPTS on the server (as CI does) to avoid
+	// ever waiting.
 	uaRateLimitWait = 75 * time.Second
 	uaRateLimitPoll = 2 * time.Second
 

@@ -1,3 +1,8 @@
+tidy:
+	go vet ./...
+	go fmt ./...
+	go mod tidy
+
 up-d:
 	docker compose up -d
 

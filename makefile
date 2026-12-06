@@ -36,3 +36,5 @@ reshard-blobs:
 reshard-blobs-dry-run:
 	go run ./cmd/reshard-blobs -dry-run
 
+deadcode:
+	deadcode -filter="'$(go list ./... | grep -v "sdk" | tr '\n' '|')'" ./..

@@ -73,7 +73,7 @@ Authenticated, under `/v1`:
 - Run one API test: `go test -v -run TestName ./api-tests/` (a single file such as `auth_test.go` will not compile without the shared helpers)
 
 ## Build Process
-- Backend built with Go; the version is set by the `go` directive in `go.mod` (source of truth). `Dockerfile` and `Dockerfile.local` take it from `ARG GO_VERSION`, keep it in sync
+- Backend built with Go; the version is set by the `go` directive in `go.mod`; `Dockerfile` and `Dockerfile.local` pin the same version in their `FROM` line, so update all three together
 - Frontend built with Vite + Vue 3
 - Production build uses "prod" build tag in Go
 

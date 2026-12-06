@@ -19,6 +19,7 @@ func testData(size int64) []byte {
 }
 
 func TestChunkedUploadLifecycle(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 	name := uniqueName("chunked") + ".bin"
 
@@ -47,6 +48,7 @@ func TestChunkedUploadLifecycle(t *testing.T) {
 }
 
 func TestChunkedUploadResync(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 	name := uniqueName("chunked-resync") + ".bin"
 	size := int64(sdk.DefaultUploadChunkSize + 1024)

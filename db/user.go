@@ -1,13 +1,23 @@
 package db
 
 import (
+	"database/sql"
+	"fmt"
 	"strconv"
 
-	"avenue/backend/logger"
 	"avenue/backend/sdk"
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+// userColumns is the column list scanUser reads, including the password hash.
+const userColumns = `id, email, COALESCE(first_name,''), COALESCE(last_name,''), password, can_login, is_admin, quota, space_used, created_at`
+
+func scanUser(row *sql.Row) (sdk.User, error) {
+	var u sdk.User
+	err := row.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
+	return u, err
+}
 
 func GetUserByIDStr(idStr string) (sdk.User, error) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -18,21 +28,17 @@ func GetUserByIDStr(idStr string) (sdk.User, error) {
 }
 
 func GetUserByID(id int64) (sdk.User, error) {
-	var u sdk.User
-	err := DB.QueryRow(`
-		SELECT id, email, COALESCE(first_name,''), COALESCE(last_name,''), password, can_login, is_admin, quota, space_used, created_at
+	return scanUser(DB.QueryRow(`
+		SELECT `+userColumns+`
 		FROM users WHERE id = $1 AND deleted_at IS NULL
-	`, id).Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
-	return u, err
+	`, id))
 }
 
 func GetUserByEmail(email string) (sdk.User, error) {
-	var u sdk.User
-	err := DB.QueryRow(`
-		SELECT id, email, COALESCE(first_name,''), COALESCE(last_name,''), password, can_login, is_admin, quota, space_used, created_at
+	return scanUser(DB.QueryRow(`
+		SELECT `+userColumns+`
 		FROM users WHERE email = $1 AND deleted_at IS NULL
-	`, email).Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
-	return u, err
+	`, email))
 }
 
 func GetUsers() ([]sdk.User, error) {
@@ -87,14 +93,13 @@ func HasOtherAdmins(user sdk.User) (bool, error) {
 	return exists, err
 }
 
-func IsUniqueEmail(email string) bool {
+func IsUniqueEmail(email string) (bool, error) {
 	var count int
 	err := DB.QueryRow(`SELECT COUNT(*) FROM users WHERE email=$1 AND deleted_at IS NULL`, email).Scan(&count)
 	if err != nil {
-		logger.Errorf("check email uniqueness: %v", err)
-		return false
+		return false, fmt.Errorf("unable to check uniqueness of email '%s': %w", email, err)
 	}
-	return count == 0
+	return count == 0, nil
 }
 
 // UpdatePassword sets a new (already-hashed) password for the given user.
@@ -152,21 +157,25 @@ func UpsertRootUser() error {
 	}
 
 	var count int
-	if err := DB.QueryRow(`SELECT COUNT(*) FROM users WHERE email=$1`, email).Scan(&count); err != nil {
+	if err := DB.QueryRow(`SELECT COUNT(*) FROM users WHERE email=$1 AND deleted_at IS NULL`, email).Scan(&count); err != nil {
 		return err
 	}
 
 	if count == 0 {
+		// users.email is UNIQUE across soft-deleted rows too, so a soft-deleted
+		// root account is restored instead of failing the insert.
 		_, err = DB.Exec(`
 			INSERT INTO users (email, password, can_login, is_admin, created_at, updated_at)
 			VALUES ($1, $2, true, true, now(), now())
+			ON CONFLICT (email) DO UPDATE
+			SET password=EXCLUDED.password, can_login=true, is_admin=true, deleted_at=NULL, updated_at=now()
 		`, email, string(hashed))
 		return err
 	}
 
 	if getenv("ROOT_USER_RESET", "") == "true" {
 		_, err = DB.Exec(`
-			UPDATE users SET password=$2, updated_at=now() WHERE email=$1
+			UPDATE users SET password=$2, updated_at=now() WHERE email=$1 AND deleted_at IS NULL
 		`, email, string(hashed))
 		return err
 	}

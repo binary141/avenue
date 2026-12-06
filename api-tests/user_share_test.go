@@ -146,6 +146,7 @@ func newShareFixture(t *testing.T, role string) *shareFixture {
 }
 
 func TestUserShareViewer(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "viewer")
 
 	// Sees the folder's contents, at every depth, with a viewer role.
@@ -168,8 +169,11 @@ func TestUserShareViewer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("viewer DownloadFile: %v", err)
 	}
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read downloaded body: %v", err)
+	}
 	if string(body) != "alice's file" {
 		t.Errorf("downloaded %q", body)
 	}
@@ -192,6 +196,7 @@ func TestUserShareViewer(t *testing.T) {
 }
 
 func TestUserShareStrangerSeesNothing(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "editor")
 
 	// carol has no grant: everything reads as "not found", not "forbidden",
@@ -210,6 +215,8 @@ func TestUserShareStrangerSeesNothing(t *testing.T) {
 	wantStatus(t, "stranger legacy upload", err, http.StatusNotFound)
 }
 
+// Not parallel: it asserts on exact SpaceUsed deltas of the shared alice and
+// bob accounts, which any concurrent upload by another test would perturb.
 func TestUserShareEditor(t *testing.T) {
 	f := newShareFixture(t, "editor")
 
@@ -301,6 +308,7 @@ func TestUserShareEditor(t *testing.T) {
 }
 
 func TestUserShareBreadcrumbsStopAtShareRoot(t *testing.T) {
+	t.Parallel()
 	client, a, b, _ := sharedUsers(t)
 	alice, bob, bobMail := a.h, b.h, b.email
 
@@ -309,11 +317,23 @@ func TestUserShareBreadcrumbsStopAtShareRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	outerF := findItem(listRoot(t, client, alice), "folder", outer)
+	if outerF == nil {
+		t.Fatalf("outer folder %q not found in root listing", outer)
+	}
 	if err := client.CreateFolder(alice, inner, outerF.UUID); err != nil {
 		t.Fatal(err)
 	}
-	contents, _ := client.ListFolderContents(alice, outerF.UUID, sdk.ListOptions{Page: 1, Limit: 200})
+	contents, err := client.ListFolderContents(alice, outerF.UUID, sdk.ListOptions{Page: 1, Limit: 200})
+	if err != nil {
+		t.Fatalf("list outer folder: %v", err)
+	}
+	if len(contents.Items) != 1 {
+		t.Fatalf("outer folder has %d items, want 1 (the inner folder)", len(contents.Items))
+	}
 	innerF := findItem(contents.Items, "folder", inner)
+	if innerF == nil {
+		t.Fatalf("inner folder %q not found in outer folder", inner)
+	}
 	t.Cleanup(func() {
 		_, _ = client.DeleteFolder(alice, outerF.UUID)
 		_ = client.PurgeFolder(alice, outerF.UUID)
@@ -339,6 +359,7 @@ func TestUserShareBreadcrumbsStopAtShareRoot(t *testing.T) {
 }
 
 func TestUserShareRevokeUpdateAndLeave(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "editor")
 
 	// Listed for the owner, and shows up in bob's "shared with me".
@@ -397,6 +418,7 @@ func TestUserShareRevokeUpdateAndLeave(t *testing.T) {
 }
 
 func TestUserShareValidation(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "viewer")
 	_, err := f.client.CreateFolderUserShare(f.alice, f.folderID, sdk.CreateUserShareRequest{Email: f.bobMail, Role: "admin"})
 	wantStatus(t, "bad role", err, http.StatusBadRequest)
@@ -426,6 +448,7 @@ func TestUserShareValidation(t *testing.T) {
 }
 
 func TestUserShareSingleFile(t *testing.T) {
+	t.Parallel()
 	client, a, b, _ := sharedUsers(t)
 	alice, bob, bobMail := a.h, b.h, b.email
 

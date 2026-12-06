@@ -16,7 +16,12 @@ import (
 func recordingServer(t *testing.T, check func(r *http.Request, body []byte)) (*Client, func()) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+			http.Error(w, "unreadable body", http.StatusInternalServerError)
+			return
+		}
 		check(r, body)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("null"))
@@ -25,6 +30,7 @@ func recordingServer(t *testing.T, check func(r *http.Request, body []byte)) (*C
 }
 
 func TestUpdatePasswordSendsCurrentPassword(t *testing.T) {
+	t.Parallel()
 	var gotMethod, gotPath string
 	var gotBody UpdatePasswordRequest
 
@@ -53,6 +59,7 @@ func TestUpdatePasswordSendsCurrentPassword(t *testing.T) {
 }
 
 func TestNameInPathIsEscaped(t *testing.T) {
+	t.Parallel()
 	const name = "my file?#100%.txt"
 	const wantEscaped = "my%20file%3F%23100%25.txt"
 
@@ -95,6 +102,7 @@ func TestNameInPathIsEscaped(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			var gotURI string
 			c, done := recordingServer(t, func(r *http.Request, _ []byte) {
 				gotURI = r.RequestURI
@@ -112,6 +120,7 @@ func TestNameInPathIsEscaped(t *testing.T) {
 }
 
 func TestLoginMobileUsesMobileRoute(t *testing.T) {
+	t.Parallel()
 	var gotMethod, gotPath string
 	c, done := recordingServer(t, func(r *http.Request, _ []byte) {
 		gotMethod, gotPath = r.Method, r.URL.Path

@@ -16,18 +16,18 @@ import (
 // lowest N not already taken by a sibling — the same scheme desktop file
 // managers use for duplicate uploads.
 func nextAvailableFileName(parentID, name, extension string) (string, error) {
-	var rows *sql.Rows
-	var err error
+	query := `
+		SELECT name FROM files
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $2) AND extension=$1 AND deleted_at IS NULL
+	`
+	args := []any{extension, parentID}
 	if parentID == "" {
-		rows, err = DB.Query(`
-			SELECT name FROM files WHERE parent_id IS NULL AND extension=$1 AND deleted_at IS NULL
-		`, extension)
-	} else {
-		rows, err = DB.Query(`
-			SELECT name FROM files
-			WHERE parent_id = (SELECT id FROM folders WHERE uuid = $2) AND extension=$1 AND deleted_at IS NULL
-		`, extension, parentID)
+		query = `
+		SELECT name FROM files WHERE parent_id IS NULL AND extension=$1 AND deleted_at IS NULL
+	`
+		args = []any{extension}
 	}
+	rows, err := DB.Query(query, args...)
 	if err != nil {
 		return "", err
 	}
@@ -255,8 +255,8 @@ func ListTrashedFiles(userID string) ([]sdk.File, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.created_by = $1::BIGINT AND f.deleted_at IS NOT NULL
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
-		ORDER BY f.deleted_at DESC
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
+		ORDER BY f.deleted_at DESC, f.id DESC
 	`, userID)
 	if err != nil {
 		return nil, err
@@ -285,7 +285,7 @@ func CountTrashedFiles(userID string) (int, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.created_by = $1::BIGINT AND f.deleted_at IS NOT NULL
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, userID).Scan(&count)
 	return count, err
 }
@@ -301,7 +301,7 @@ func ListExpiredTrashedFiles(cutoff time.Time) ([]sdk.File, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.deleted_at IS NOT NULL AND f.deleted_at < $1
-		  AND (p.id IS NULL OR p.deleted_at IS NULL)
+		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, cutoff)
 	if err != nil {
 		return nil, err
@@ -350,19 +350,19 @@ func ListChildFilePublic(parentID string) ([]sdk.File, error) {
 // db.ListFolderItems.
 func CountChildFiles(parentID, userID string) (int, error) {
 	var count int
-	var err error
 
 	if parentID == "" {
-		err = DB.QueryRow(`
+		err := DB.QueryRow(`
 			SELECT COUNT(*) FROM files WHERE parent_id IS NULL AND created_by=$1::BIGINT AND deleted_at IS NULL
 		`, userID).Scan(&count)
-	} else {
-		err = DB.QueryRow(`
-			SELECT COUNT(*) FROM files
-			WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
-			  AND deleted_at IS NULL
-		`, parentID, userID).Scan(&count)
+		return count, err
 	}
+
+	err := DB.QueryRow(`
+		SELECT COUNT(*) FROM files
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+		  AND deleted_at IS NULL
+	`, parentID, userID).Scan(&count)
 	return count, err
 }
 
@@ -378,25 +378,22 @@ func escapeLikePattern(s string) string {
 func SearchChildFiles(parentID, userID, namePrefix string) ([]sdk.File, error) {
 	pattern := escapeLikePattern(namePrefix) + "%"
 
-	var (
-		rows *sql.Rows
-		err  error
-	)
-
+	query := `
+		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
+		FROM files
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $3::BIGINT) >= 1)
+		  AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
+	`
+	args := []any{parentID, pattern, userID}
 	if parentID == "" {
-		rows, err = DB.Query(`
-			SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
-			FROM files
-			WHERE parent_id IS NULL AND created_by=$1::BIGINT AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
-		`, userID, pattern)
-	} else {
-		rows, err = DB.Query(`
-			SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
-			FROM files
-			WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $3::BIGINT) >= 1)
-			  AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
-		`, parentID, pattern, userID)
+		query = `
+		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
+		FROM files
+		WHERE parent_id IS NULL AND created_by=$1::BIGINT AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
+	`
+		args = []any{userID, pattern}
 	}
+	rows, err := DB.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

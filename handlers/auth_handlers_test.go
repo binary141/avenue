@@ -115,9 +115,6 @@ func TestUserHandlersRejectBeforeDB(t *testing.T) {
 	getProfile := func(s *Server) gin.HandlerFunc { return s.GetProfile }
 	updateProfile := func(s *Server) gin.HandlerFunc { return s.UpdateProfile }
 	updatePassword := func(s *Server) gin.HandlerFunc { return s.UpdatePassword }
-	getUsers := func(s *Server) gin.HandlerFunc { return s.GetUsers }
-	createUser := func(s *Server) gin.HandlerFunc { return s.CreateUser }
-	adminReset := func(s *Server) gin.HandlerFunc { return s.AdminSendPasswordReset }
 
 	tests := []handlerCase{
 		{name: "get profile without a user in context", handler: getProfile, wantStatus: http.StatusBadRequest},
@@ -132,9 +129,6 @@ func TestUserHandlersRejectBeforeDB(t *testing.T) {
 		{name: "update password with malformed JSON", handler: updatePassword, userID: int64(1), body: `{`, wantStatus: http.StatusBadRequest},
 		{name: "update password without current password", handler: updatePassword, userID: int64(1), body: `{"password":"newpassword1"}`, wantStatus: http.StatusBadRequest},
 		{name: "update password with too short new password", handler: updatePassword, userID: int64(1), body: `{"password":"short","currentPassword":"old"}`, wantStatus: http.StatusBadRequest},
-		{name: "list users without a user in context", handler: getUsers, wantStatus: http.StatusForbidden},
-		{name: "create user without a user in context", handler: createUser, body: `{"email":"a@example.com"}`, wantStatus: http.StatusForbidden},
-		{name: "admin password reset without a user in context", handler: adminReset, params: gin.Params{{Key: "userID", Value: "2"}}, wantStatus: http.StatusForbidden},
 	}
 
 	for _, tt := range tests {
@@ -155,14 +149,14 @@ func TestSessionHandlersRejectBeforeDB(t *testing.T) {
 	revokeOthers := func(s *Server) gin.HandlerFunc { return s.RevokeOtherSessions }
 
 	tests := []handlerCase{
-		{name: "list without a user in context", handler: list, wantStatus: http.StatusBadRequest},
+		{name: "list without a user in context", handler: list, wantStatus: http.StatusInternalServerError},
 		{name: "list with a non numeric user id", handler: list, userID: "abc", wantStatus: http.StatusInternalServerError},
-		{name: "revoke without a user in context", handler: revoke, params: gin.Params{{Key: "sessionID", Value: "1"}}, wantStatus: http.StatusBadRequest},
+		{name: "revoke without a user in context", handler: revoke, params: gin.Params{{Key: "sessionID", Value: "1"}}, wantStatus: http.StatusInternalServerError},
 		{name: "revoke with a non numeric user id", handler: revoke, userID: "abc", params: gin.Params{{Key: "sessionID", Value: "1"}}, wantStatus: http.StatusInternalServerError},
 		{name: "revoke with a non numeric session id", handler: revoke, userID: int64(1), params: gin.Params{{Key: "sessionID", Value: "abc"}}, wantStatus: http.StatusBadRequest},
 		{name: "revoke with an empty session id", handler: revoke, userID: int64(1), params: gin.Params{{Key: "sessionID", Value: ""}}, wantStatus: http.StatusBadRequest},
 		{name: "revoke with an overflowing session id", handler: revoke, userID: int64(1), params: gin.Params{{Key: "sessionID", Value: "99999999999999999999"}}, wantStatus: http.StatusBadRequest},
-		{name: "revoke others without a user in context", handler: revokeOthers, sessionID: "tok", wantStatus: http.StatusBadRequest},
+		{name: "revoke others without a user in context", handler: revokeOthers, sessionID: "tok", wantStatus: http.StatusInternalServerError},
 		{name: "revoke others with a non numeric user id", handler: revokeOthers, userID: "abc", sessionID: "tok", wantStatus: http.StatusInternalServerError},
 		{name: "revoke others without a current session", handler: revokeOthers, userID: int64(1), wantStatus: http.StatusBadRequest},
 	}

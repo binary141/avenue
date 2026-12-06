@@ -34,7 +34,7 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 	}
 
 	var req sdk.CreateShareLinkRequest
-	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		respond(c, http.StatusBadRequest, "", err)
 		return
 	}
@@ -70,9 +70,7 @@ func (s *Server) ListFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -89,9 +87,7 @@ func (s *Server) ListUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -108,9 +104,7 @@ func (s *Server) ListExpiredUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -149,12 +143,8 @@ func (s *Server) GetSharedFolderContents(c *gin.Context) {
 		return
 	}
 
-	if files == nil {
-		files = []sdk.File{}
-	}
-	if folders == nil {
-		folders = []sdk.Folder{}
-	}
+	files = nonNil(files)
+	folders = nonNil(folders)
 
 	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
 		FolderName:  link.FolderName,
@@ -175,7 +165,11 @@ func (s *Server) BrowseSharedSubFolder(c *gin.Context) {
 
 	subFolderUUID := c.Param("subFolderUUID")
 	inTree, err := db.IsFolderInSubtree(link.FolderIntID, subFolderUUID)
-	if err != nil || !inTree {
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !inTree {
 		respond(c, http.StatusNotFound, "folder not found in shared tree", nil)
 		return
 	}
@@ -198,12 +192,8 @@ func (s *Server) BrowseSharedSubFolder(c *gin.Context) {
 		return
 	}
 
-	if files == nil {
-		files = []sdk.File{}
-	}
-	if folders == nil {
-		folders = []sdk.Folder{}
-	}
+	files = nonNil(files)
+	folders = nonNil(folders)
 
 	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
 		FolderName:  subFolder.Name,
@@ -259,15 +249,18 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 	}
 
 	// Determine target folder (query param ?folder=<uuid>, must be in shared subtree)
-	targetFolderUUID := c.Query("folder")
-	if targetFolderUUID == "" {
-		targetFolderUUID = link.FolderUUID
-	} else {
-		inTree, err := db.IsFolderInSubtree(link.FolderIntID, targetFolderUUID)
-		if err != nil || !inTree {
+	targetFolderUUID := link.FolderUUID
+	if requested := c.Query("folder"); requested != "" {
+		inTree, err := db.IsFolderInSubtree(link.FolderIntID, requested)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", err)
+			return
+		}
+		if !inTree {
 			respond(c, http.StatusNotFound, "target folder not found in shared tree", nil)
 			return
 		}
+		targetFolderUUID = requested
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFileSize)
@@ -298,7 +291,7 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 			filename = filepath.Base(part.FileName())
 			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
-			buf := make([]byte, 512)
+			buf := make([]byte, shared.CONTENTSNIFFLEN)
 			n, err := io.ReadAtLeast(part, buf, 1)
 			if err != nil && err != io.ErrUnexpectedEOF {
 				respond(c, http.StatusInternalServerError, "", err)
@@ -396,7 +389,11 @@ func (s *Server) DownloadSharedFolderFile(c *gin.Context) {
 
 	fileUUID := c.Param("fileUUID")
 	inTree, err := db.IsFileInSubtree(link.FolderIntID, fileUUID)
-	if err != nil || !inTree {
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !inTree {
 		respond(c, http.StatusNotFound, "file not found in shared folder", nil)
 		return
 	}

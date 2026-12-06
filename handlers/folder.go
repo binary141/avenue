@@ -9,9 +9,9 @@ import (
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
 	"avenue/backend/shared"
+	"avenue/backend/sweeper"
 
 	"github.com/gin-gonic/gin"
-	"github.com/spf13/afero"
 )
 
 func (s *Server) CreateFolder(c *gin.Context) {
@@ -237,11 +237,8 @@ func (s *Server) PurgeFolder(c *gin.Context) {
 	}
 
 	for _, f := range purgedFiles {
-		if err := s.fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-			logger.Errorf("purge folder: remove file blob %s: %v", f.UUID, err)
-		}
-		if err := db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
-			logger.Errorf("purge folder: update usage for user %d: %v", f.CreatedBy, err)
+		if err := sweeper.ReleasePurgedFile(s.fs, f); err != nil {
+			logger.Errorf("purge folder: %v", err)
 		}
 	}
 

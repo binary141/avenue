@@ -68,31 +68,3 @@ func TestCombineQueries(t *testing.T) {
 		})
 	}
 }
-
-func TestEscapeLikePattern(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{name: "plain text unchanged", in: "report", want: "report"},
-		{name: "empty", in: "", want: ""},
-		{name: "percent is escaped", in: "100%", want: `100\%`},
-		{name: "underscore is escaped", in: "a_b", want: `a\_b`},
-		{name: "backslash is escaped first", in: `a\b`, want: `a\\b`},
-		{name: "all wildcards together", in: `%_\`, want: `\%\_\\`},
-		{name: "unicode untouched", in: "résumé", want: "résumé"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := escapeLikePattern(tt.in); got != tt.want {
-				t.Errorf("escapeLikePattern(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}

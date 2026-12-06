@@ -67,3 +67,12 @@ func fetchOwnedFolder(c *gin.Context, folderID, userID string) (*sdk.Folder, boo
 	}
 	return folder, true
 }
+
+// nonNil returns s, or an empty slice if s is nil, so it marshals to JSON
+// as [] rather than null.
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}

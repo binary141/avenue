@@ -8,6 +8,7 @@ import (
 )
 
 func TestFileLifecycle(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 	name := uniqueName("file") + ".txt"
 

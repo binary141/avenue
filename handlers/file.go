@@ -25,11 +25,23 @@ import (
 	"github.com/spf13/afero"
 )
 
+// maxParentFieldBytes bounds the "parent" multipart field, which only ever
+// holds a folder UUID.
+const maxParentFieldBytes = 1024
+
+// zipEntry is one file to place in a streamed zip archive.
+type zipEntry struct {
+	Name     string // path inside the archive
+	UUID     string // blob to read the contents from
+	Modified time.Time
+}
+
 // computeUploadLimit derives the max upload size a user may use for a single
 // request. A quota of 0 means unlimited, so the limit is just envMax. With a
-// non-zero quota, usage at or beyond it reports overQuota=true; otherwise the
-// limit is whichever is smaller of the remaining quota and envMax.
-func computeUploadLimit(quota, used, envMax int64) (limit int64, overQuota bool) {
+// non-zero quota, usage at or beyond it returns true for the second value
+// (over quota); otherwise the limit is whichever is smaller of the remaining
+// quota and envMax.
+func computeUploadLimit(quota, used, envMax int64) (int64, bool) {
 	if quota == 0 {
 		return envMax, false
 	}
@@ -45,6 +57,22 @@ func computeUploadLimit(quota, used, envMax int64) (limit int64, overQuota bool)
 	return envMax, false
 }
 
+// abortUpload rolls back a partially written upload: it closes dst (when
+// non-nil), removes the blob at dstPath (when set), and deletes the file
+// record, returning the error if the record can't be deleted.
+func (s *Server) abortUpload(dst io.Closer, dstPath, fileID, userID string) error {
+	if dst != nil {
+		_ = dst.Close()
+	}
+	if dstPath != "" {
+		_ = s.fs.Remove(dstPath)
+	}
+	if err := db.DeleteFile(fileID, userID); err != nil {
+		return fmt.Errorf("unable to delete file '%s' for rollback: %w", fileID, err)
+	}
+	return nil
+}
+
 func (s *Server) Upload(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
@@ -54,7 +82,6 @@ func (s *Server) Upload(c *gin.Context) {
 
 	user, err := db.GetUserByIDStr(userID)
 	if err != nil {
-		logger.Errorf("error getting user: %s", err.Error())
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
@@ -72,7 +99,6 @@ func (s *Server) Upload(c *gin.Context) {
 	if user.Quota != 0 {
 		totalUsed, err = db.GetUserUsage(userIDInt)
 		if err != nil {
-			logger.Errorf("error getting user quota: %s", err.Error())
 			respond(c, http.StatusInternalServerError, "", err)
 			return
 		}
@@ -118,9 +144,15 @@ func (s *Server) Upload(c *gin.Context) {
 
 		switch part.FormName() {
 		case "parent":
-			buf, err := io.ReadAll(io.LimitReader(part, 1024))
+			// Read one byte past the max so an oversized value is rejected
+			// instead of silently truncated into a different folder UUID.
+			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes+1))
 			if err != nil {
 				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes for parent", err)
+				return
+			}
+			if len(buf) > maxParentFieldBytes {
+				respond(c, http.StatusBadRequest, "parent field too large", nil)
 				return
 			}
 			parent = string(buf)
@@ -131,11 +163,15 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 			fileSeen = true
+			if part.FileName() == "" {
+				respond(c, http.StatusBadRequest, "file name is required", nil)
+				return
+			}
 			filename = filepath.Base(part.FileName())
 			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
-			// Detect content type (read first 512 bytes) only if this is the first part
-			buf := make([]byte, 512)
+			// Only the first part is sniffed for its content type.
+			buf := make([]byte, shared.CONTENTSNIFFLEN)
 			n, err := io.ReadAtLeast(part, buf, 1)
 			if err != nil && err != io.ErrUnexpectedEOF {
 				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes", err)
@@ -157,7 +193,6 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 
-			// Create file record in database
 			createdAt = time.Now().UTC()
 			fileRecord := &sdk.File{
 				Name:      filename,
@@ -182,13 +217,10 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 
-			// Create destination file
 			dstPath := shared.BlobPath(fileID)
 			dst, err := s.fs.Create(dstPath)
 			if err != nil {
-				deleteErr := db.DeleteFile(fileID, userID)
-				if deleteErr != nil {
-					logger.Errorf("delete file: %v", deleteErr)
+				if deleteErr := s.abortUpload(nil, "", fileID, userID); deleteErr != nil {
 					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
 					return
 				}
@@ -203,11 +235,7 @@ func (s *Server) Upload(c *gin.Context) {
 			r := bytes.NewReader(buf)
 			written, err := io.Copy(mw, r)
 			if err != nil {
-				dst.Close()
-				_ = s.fs.Remove(dstPath)
-				deleteErr := db.DeleteFile(fileID, userID)
-				if deleteErr != nil {
-					logger.Errorf("delete file: %v", deleteErr)
+				if deleteErr := s.abortUpload(dst, dstPath, fileID, userID); deleteErr != nil {
 					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
 					return
 				}
@@ -219,11 +247,7 @@ func (s *Server) Upload(c *gin.Context) {
 
 			written, err = io.Copy(mw, part)
 			if err != nil {
-				dst.Close()
-				_ = s.fs.Remove(dstPath)
-				deleteErr := db.DeleteFile(fileID, userID)
-				if deleteErr != nil {
-					logger.Errorf("delete file: %v", deleteErr)
+				if deleteErr := s.abortUpload(dst, dstPath, fileID, userID); deleteErr != nil {
 					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
 					return
 				}
@@ -244,9 +268,15 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 
-			err = dst.Close()
-			if err != nil {
-				logger.Errorf("close upload dest: %v", err)
+			// Close can surface deferred write errors, so a failure here means
+			// the blob may be incomplete.
+			if err := dst.Close(); err != nil {
+				_ = s.fs.Remove(dstPath)
+				if deleteErr := db.DeleteFile(fileID, userID); deleteErr != nil {
+					logger.Errorf("delete file: %v", deleteErr)
+				}
+				respond(c, http.StatusInternalServerError, "could not write uploaded file", err)
+				return
 			}
 			total += written
 			checksum = hex.EncodeToString(hasher.Sum(nil))
@@ -263,7 +293,6 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
-	// Update file size in database
 	err = db.UpdateFile(sdk.File{
 		UUID:      fileID,
 		FileSize:  total,
@@ -279,6 +308,8 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
+	// CreateFile applied a FileSize of 0 to the usage, so the real size is
+	// applied here exactly once.
 	err = db.UpdateUsage(userIDInt, total)
 	if err != nil {
 		// todo should we rollback? Or just have a cron that'll reconcile?
@@ -459,8 +490,9 @@ func (s *Server) GetFile(c *gin.Context) {
 
 	// ----- Stream file to client -----
 	if _, err := io.Copy(c.Writer, fileData); err != nil {
+		// Headers are already sent, so the status can't change; the client
+		// sees a truncated body.
 		logger.Errorf("stream file to client: %v", err)
-		c.Status(http.StatusInternalServerError)
 		return
 	}
 }
@@ -514,6 +546,10 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 		files = append(files, file)
 	}
 
+	entries := make([]zipEntry, 0, len(files))
+	for _, file := range files {
+		entries = append(entries, zipEntry{Name: file.Name, UUID: file.UUID, Modified: file.CreatedAt})
+	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", `attachment; filename="download.zip"`)
 	c.Header("Cache-Control", "no-cache")
@@ -521,36 +557,7 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 	c.Status(http.StatusOK)
 	c.Writer.Flush()
 
-	zw := zip.NewWriter(c.Writer)
-	defer func() {
-		_ = zw.Close()
-	}()
-
-	names := make(map[string]int)
-	for _, file := range files {
-		path := shared.BlobPath(file.UUID)
-		fileData, err := s.fs.Open(path)
-		if err != nil {
-			logger.Errorf("error opening file %s for zip download: %s", file.UUID, err.Error())
-			continue
-		}
-
-		entryWriter, err := zw.CreateHeader(&zip.FileHeader{
-			Name:     uniqueZipEntryName(names, file.Name),
-			Method:   zip.Deflate,
-			Modified: file.CreatedAt,
-		})
-		if err != nil {
-			_ = fileData.Close()
-			logger.Errorf("error creating zip entry for %s: %s", file.UUID, err.Error())
-			continue
-		}
-
-		if _, err := io.Copy(entryWriter, fileData); err != nil {
-			logger.Errorf("error writing file %s to zip: %s", file.UUID, err.Error())
-		}
-		_ = fileData.Close()
-	}
+	s.writeZip(c.Writer, entries)
 }
 
 // downloadFolderZip streams a zip archive of every file nested under
@@ -575,6 +582,10 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 		return
 	}
 
+	zipEntries := make([]zipEntry, 0, len(entries))
+	for _, entry := range entries {
+		zipEntries = append(zipEntries, zipEntry{Name: entry.DirPath + "/" + entry.Name, UUID: entry.UUID, Modified: entry.CreatedAt})
+	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", contentDispositionAttachment(folder.Name+".zip"))
 	c.Header("Cache-Control", "no-cache")
@@ -582,24 +593,30 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 	c.Status(http.StatusOK)
 	c.Writer.Flush()
 
-	zw := zip.NewWriter(c.Writer)
+	s.writeZip(c.Writer, zipEntries)
+}
+
+// writeZip streams each entry's blob into a zip archive on w one at a time,
+// so nothing is buffered. The caller has already sent the response headers, so
+// the status can't change and entries that fail are logged and skipped.
+func (s *Server) writeZip(w io.Writer, entries []zipEntry) {
+	zw := zip.NewWriter(w)
 	defer func() {
 		_ = zw.Close()
 	}()
 
 	names := make(map[string]int)
 	for _, entry := range entries {
-		path := shared.BlobPath(entry.UUID)
-		fileData, err := s.fs.Open(path)
+		fileData, err := s.fs.Open(shared.BlobPath(entry.UUID))
 		if err != nil {
-			logger.Errorf("error opening file %s for folder zip download: %s", entry.UUID, err.Error())
+			logger.Errorf("error opening file %s for zip download: %s", entry.UUID, err.Error())
 			continue
 		}
 
 		entryWriter, err := zw.CreateHeader(&zip.FileHeader{
-			Name:     uniqueZipEntryName(names, entry.DirPath+"/"+entry.Name),
+			Name:     uniqueZipEntryName(names, entry.Name),
 			Method:   zip.Deflate,
-			Modified: entry.CreatedAt,
+			Modified: entry.Modified,
 		})
 		if err != nil {
 			_ = fileData.Close()
@@ -724,11 +741,7 @@ func (s *Server) PurgeFile(c *gin.Context) {
 		return
 	}
 
-	if err = s.fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-		logger.Errorf("purge file: remove blob %s: %v", f.UUID, err)
-	}
-
-	if err = db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
+	if err = sweeper.ReleasePurgedFile(s.fs, *f); err != nil {
 		respond(c, http.StatusInternalServerError, "could not update user quota usage", err)
 		return
 	}
@@ -803,11 +816,8 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 			logger.Errorf("empty trash: purge file %s: %v", f.UUID, err)
 			continue
 		}
-		if err := s.fs.Remove(shared.BlobPath(purged.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-			logger.Errorf("empty trash: remove blob %s: %v", purged.UUID, err)
-		}
-		if err := db.UpdateUsage(purged.CreatedBy, -purged.FileSize); err != nil {
-			logger.Errorf("empty trash: update usage for user %d: %v", purged.CreatedBy, err)
+		if err := sweeper.ReleasePurgedFile(s.fs, *purged); err != nil {
+			logger.Errorf("empty trash: %v", err)
 		}
 	}
 
@@ -823,11 +833,8 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 			continue
 		}
 		for _, f := range purgedFiles {
-			if err := s.fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-				logger.Errorf("empty trash: remove blob %s: %v", f.UUID, err)
-			}
-			if err := db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
-				logger.Errorf("empty trash: update usage for user %d: %v", f.CreatedBy, err)
+			if err := sweeper.ReleasePurgedFile(s.fs, f); err != nil {
+				logger.Errorf("empty trash: %v", err)
 			}
 		}
 	}

@@ -39,7 +39,7 @@ func main() {
 		log.Fatalf("db connect: %v", err)
 	}
 
-	fs := afero.NewBasePathFs(afero.NewOsFs(), shared.GetEnv("UPLOAD_DIR", "./avenuectl/temp/"))
+	fs := afero.NewBasePathFs(afero.NewOsFs(), shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR))
 
 	refs, err := db.ListAllFileBlobRefs()
 	if err != nil {

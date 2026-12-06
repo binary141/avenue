@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/db"
 	"avenue/backend/sdk"
 	"avenue/backend/shared"
 
@@ -140,6 +139,7 @@ func TestInitUploadRejectsBeforeDB(t *testing.T) {
 		{name: "missing size", userID: "1", body: `{"name":"a.txt"}`, wantStatus: http.StatusBadRequest},
 		{name: "zero size", userID: "1", body: `{"name":"a.txt","size":0}`, wantStatus: http.StatusBadRequest},
 		{name: "negative size", userID: "1", body: `{"name":"a.txt","size":-5}`, wantStatus: http.StatusBadRequest},
+		{name: "parent not a uuid", userID: "1", body: `{"name":"a.txt","size":1,"parent":"folder"}`, wantStatus: http.StatusBadRequest},
 		{name: "size wrong type", userID: "1", body: `{"name":"a.txt","size":"big"}`, wantStatus: http.StatusBadRequest},
 	}
 
@@ -183,32 +183,15 @@ func TestLoadUploadSessionRejectsBadUser(t *testing.T) {
 	}
 }
 
-// The SDK decodes the handler's JSON into sdk.UploadSessionStatus and
-// encodes sdk.InitUploadRequest for the handler to bind, so the wire formats
-// must agree.
-func TestUploadWireFormatMatchesSDK(t *testing.T) {
+// The handlers encode and bind the SDK's own types, so the wire format of the
+// ranges a resuming client reads is pinned here.
+func TestUploadSessionStatusWireFormat(t *testing.T) {
 	t.Parallel()
-
-	t.Run("response decodes into sdk status", func(t *testing.T) {
-		t.Parallel()
-
-		raw, err := json.Marshal(initUploadResponse{UploadID: "up-1", BytesReceived: 42})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		var got sdk.UploadSessionStatus
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if got.UploadID != "up-1" || got.BytesReceived != 42 {
-			t.Errorf("decoded %+v from %s, want up-1 / 42", got, raw)
-		}
-	})
 
 	t.Run("received ranges omitted when empty", func(t *testing.T) {
 		t.Parallel()
 
-		raw, err := json.Marshal(initUploadResponse{UploadID: "up-1"})
+		raw, err := json.Marshal(sdk.UploadSessionStatus{UploadID: "up-1"})
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
@@ -220,29 +203,13 @@ func TestUploadWireFormatMatchesSDK(t *testing.T) {
 	t.Run("received ranges serialized with start and end", func(t *testing.T) {
 		t.Parallel()
 
-		raw, err := json.Marshal(initUploadResponse{UploadID: "up-1", ReceivedRanges: []db.ChunkRange{{Start: 0, End: 10}}})
+		raw, err := json.Marshal(sdk.UploadSessionStatus{UploadID: "up-1", ReceivedRanges: []sdk.UploadChunkRange{{Start: 0, End: 10}}})
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
 		want := `"receivedRanges":[{"start":0,"end":10}]`
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("response %s missing %s", raw, want)
-		}
-	})
-
-	t.Run("sdk request binds into handler request", func(t *testing.T) {
-		t.Parallel()
-
-		raw, err := json.Marshal(sdk.InitUploadRequest{Name: "a.txt", Size: 7, Parent: "folder"})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		var got initUploadRequest
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if got != (initUploadRequest{Name: "a.txt", Size: 7, Parent: "folder"}) {
-			t.Errorf("decoded %+v from %s", got, raw)
 		}
 	})
 }

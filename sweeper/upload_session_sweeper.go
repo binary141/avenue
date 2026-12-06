@@ -6,6 +6,7 @@ package sweeper
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"avenue/backend/db"
@@ -43,16 +44,25 @@ func sweepUploadSessions(fs afero.Fs, retention time.Duration) {
 	}
 
 	for _, session := range sessions {
-		if err := fs.Remove(shared.BlobPath(session.ID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-			logger.Errorf("upload session sweeper: remove blob %s: %v", session.ID, err)
-			continue
-		}
-		if err := db.DeleteUploadSession(session.ID, session.UserID); err != nil {
-			logger.Errorf("upload session sweeper: delete session %s: %v", session.ID, err)
+		if err := RemoveUploadSession(fs, session.ID, session.UserID); err != nil {
+			logger.Errorf("upload session sweeper: %v", err)
 		}
 	}
 
 	if len(sessions) > 0 {
 		logger.Infof("upload session sweeper: removed %d abandoned upload session(s)", len(sessions))
 	}
+}
+
+// RemoveUploadSession deletes an upload session's blob and then its row. A
+// blob that can't be removed keeps the row, so a later attempt (or the
+// sweeper) retries instead of leaving an orphaned blob nothing points to.
+func RemoveUploadSession(fs afero.Fs, id string, userID int64) error {
+	if err := fs.Remove(shared.BlobPath(id)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
+		return fmt.Errorf("unable to remove blob of upload session '%s': %w", id, err)
+	}
+	if err := db.DeleteUploadSession(id, userID); err != nil {
+		return fmt.Errorf("unable to delete upload session '%s': %w", id, err)
+	}
+	return nil
 }

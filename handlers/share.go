@@ -17,6 +17,21 @@ import (
 	"github.com/spf13/afero"
 )
 
+// bindShareLinkRequest reads the optional JSON body of a share link creation
+// request (an empty body means defaults) and checks any expiry is in the
+// future.
+func bindShareLinkRequest(c *gin.Context) (sdk.CreateShareLinkRequest, error) {
+	var req sdk.CreateShareLinkRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		return req, err
+	}
+
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		return req, errors.New("expires_at must be in the future")
+	}
+	return req, nil
+}
+
 func (s *Server) CreateShareLink(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
@@ -30,14 +45,9 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		return
 	}
 
-	var req sdk.CreateShareLinkRequest
-	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+	req, err := bindShareLinkRequest(c)
+	if err != nil {
 		respond(c, http.StatusBadRequest, "", err)
-		return
-	}
-
-	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
-		respond(c, http.StatusBadRequest, "", errors.New("expires_at must be in the future"))
 		return
 	}
 
@@ -55,16 +65,8 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 }
 
 func (s *Server) GetShareLinkMeta(c *gin.Context) {
-	token := c.Param("token")
-
-	link, err := db.GetShareLink(token)
-	if err != nil {
-		respond(c, http.StatusNotFound, "share link not found or expired", nil)
-		return
-	}
-
-	if link.RequireLogin && !s.isAuthenticated(c) {
-		respond(c, http.StatusUnauthorized, "authentication required", nil)
+	link, ok := s.resolveShareLink(c)
+	if !ok {
 		return
 	}
 
@@ -100,7 +102,6 @@ func (s *Server) ListFileShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -116,7 +117,6 @@ func (s *Server) ListUserShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -132,7 +132,6 @@ func (s *Server) ListExpiredUserShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -156,16 +155,8 @@ func (s *Server) RevokeShareLink(c *gin.Context) {
 }
 
 func (s *Server) DownloadSharedFile(c *gin.Context) {
-	token := c.Param("token")
-
-	link, err := db.GetShareLink(token)
-	if err != nil {
-		respond(c, http.StatusNotFound, "share link not found or expired", nil)
-		return
-	}
-
-	if link.RequireLogin && !s.isAuthenticated(c) {
-		respond(c, http.StatusUnauthorized, "authentication required", nil)
+	link, ok := s.resolveShareLink(c)
+	if !ok {
 		return
 	}
 
@@ -175,30 +166,51 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 		return
 	}
 
-	path := shared.BlobPath(file.UUID)
-	fileData, err := s.fs.Open(path)
+	s.streamFile(c, file)
+}
+
+// resolveShareLink fetches the share link named by the :token param, checks
+// the caller may use it, and returns false (having written the response) on
+// failure.
+func (s *Server) resolveShareLink(c *gin.Context) (sdk.ShareLink, bool) {
+	link, err := db.GetShareLink(c.Param("token"))
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		return sdk.ShareLink{}, false
+	}
 	if err != nil {
-		if errors.Is(err, afero.ErrFileNotFound) {
-			respond(c, http.StatusNotFound, "file not found on disk", nil)
-			return
-		}
+		respond(c, http.StatusInternalServerError, "", err)
+		return sdk.ShareLink{}, false
+	}
+	if link.RequireLogin && !s.isAuthenticated(c) {
+		respond(c, http.StatusUnauthorized, "authentication required", nil)
+		return sdk.ShareLink{}, false
+	}
+	return link, true
+}
+
+// streamFile sends file's blob as a download. A blob missing from disk is a
+// 404; once streaming has begun a failure can only be logged, since the status
+// is already sent.
+func (s *Server) streamFile(c *gin.Context, file *sdk.File) {
+	fileData, err := s.fs.Open(shared.BlobPath(file.UUID))
+	if errors.Is(err, afero.ErrFileNotFound) {
+		respond(c, http.StatusNotFound, "file not found on disk", nil)
+		return
+	}
+	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	defer func() {
-		_ = fileData.Close()
-	}()
+	defer func() { _ = fileData.Close() }()
 
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
-
 	c.Writer.Flush()
 
 	if _, err := io.Copy(c.Writer, fileData); err != nil {
-		logger.Errorf("stream shared file to client: %v", err)
-		c.Status(http.StatusInternalServerError)
-		return
+		logger.Errorf("stream file to client: %v", err)
 	}
 }

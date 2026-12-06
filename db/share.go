@@ -2,7 +2,6 @@ package db
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"fmt"
 	"math/big"
 	"time"
@@ -74,20 +73,26 @@ func touchShareLink(token string) {
 	}
 }
 
+// shareLinkColumns is the select list every share link read maps onto
+// sdk.ShareLink / sdk.ShareLinkWithFileName through their db tags. The
+// COALESCEs cover links whose file was hard-deleted (LEFT JOIN).
+const shareLinkColumns = `sl.id, sl.token, COALESCE(f.uuid, '') AS file_id, sl.created_by, sl.expires_at,
+	sl.created_at, sl.require_login, sl.last_accessed`
+
+// GetShareLink returns the live (unexpired, file not trashed) link for token,
+// or an error wrapping sql.ErrNoRows if there is none.
 func GetShareLink(token string) (sdk.ShareLink, error) {
 	var link sdk.ShareLink
 
-	err := DB.QueryRow(`
-		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+	err := DB.Get(&link, `
+		SELECT `+shareLinkColumns+`
 		FROM share_links sl
 		JOIN files f ON f.id = sl.file_id AND f.deleted_at IS NULL
 		WHERE sl.token = $1
 		  AND COALESCE(sl.expires_at, 'infinity') > now()
-	`, token).Scan(
-		&link.ID, &link.Token, &link.FileID, &link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.LastAccessed,
-	)
+	`, token)
 	if err != nil {
-		return link, sql.ErrNoRows
+		return link, fmt.Errorf("unable to get share link: %w", err)
 	}
 
 	touchShareLink(token)
@@ -96,10 +101,10 @@ func GetShareLink(token string) (sdk.ShareLink, error) {
 }
 
 func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
-	var links []sdk.ShareLink
+	links := []sdk.ShareLink{}
 
-	rows, err := DB.Query(`
-		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+	err := DB.Select(&links, `
+		SELECT `+shareLinkColumns+`
 		FROM share_links sl
 		JOIN files f ON f.id = sl.file_id
 		WHERE f.uuid = $1 AND sl.created_by = $2::BIGINT
@@ -109,24 +114,14 @@ func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list shares by file: %w", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var l sdk.ShareLink
-		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
-			return nil, fmt.Errorf("unable to list shares by file: %w", err)
-		}
-		links = append(links, l)
-	}
-
-	return links, rows.Err()
+	return links, nil
 }
 
 func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
-	var links []sdk.ShareLinkWithFileName
+	links := []sdk.ShareLinkWithFileName{}
 
-	rows, err := DB.Query(`
-		SELECT sl.id, sl.token, COALESCE(f.uuid, ''), COALESCE(f.name, ''), sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+	err := DB.Select(&links, `
+		SELECT `+shareLinkColumns+`, COALESCE(f.name, '') AS file_name
 		FROM share_links sl
 		LEFT JOIN files f ON f.id = sl.file_id
 		WHERE sl.created_by = $1::BIGINT
@@ -136,24 +131,14 @@ func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list shares by user: %w", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var l sdk.ShareLinkWithFileName
-		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
-			return nil, fmt.Errorf("unable to list shares by user: %w", err)
-		}
-		links = append(links, l)
-	}
-
-	return links, rows.Err()
+	return links, nil
 }
 
 func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
-	var links []sdk.ShareLinkWithFileName
+	links := []sdk.ShareLinkWithFileName{}
 
-	rows, err := DB.Query(`
-		SELECT sl.id, sl.token, COALESCE(f.uuid, ''), COALESCE(f.name, ''), sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+	err := DB.Select(&links, `
+		SELECT `+shareLinkColumns+`, COALESCE(f.name, '') AS file_name
 		FROM share_links sl
 		LEFT JOIN files f ON f.id = sl.file_id
 		WHERE sl.created_by = $1::BIGINT
@@ -163,17 +148,7 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 	if err != nil {
 		return nil, fmt.Errorf("unable to list expired shares by user: %w", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var l sdk.ShareLinkWithFileName
-		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
-			return nil, fmt.Errorf("unable to list expired shares by user: %w", err)
-		}
-		links = append(links, l)
-	}
-
-	return links, rows.Err()
+	return links, nil
 }
 
 // DeleteShareLink revokes a link createdBy made. Returns sql.ErrNoRows if

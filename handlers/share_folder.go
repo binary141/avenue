@@ -1,18 +1,11 @@
 package handlers
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
@@ -20,7 +13,6 @@ import (
 	"avenue/backend/shared"
 
 	"github.com/gin-gonic/gin"
-	"github.com/spf13/afero"
 )
 
 // CreateFolderShareLink — POST /v1/folder/:folderID/share
@@ -36,14 +28,9 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 		return
 	}
 
-	var req sdk.CreateShareLinkRequest
-	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+	req, err := bindShareLinkRequest(c)
+	if err != nil {
 		respond(c, http.StatusBadRequest, "", err)
-		return
-	}
-
-	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
-		respond(c, http.StatusBadRequest, "", errors.New("expires_at must be in the future"))
 		return
 	}
 
@@ -78,7 +65,6 @@ func (s *Server) ListFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -95,7 +81,6 @@ func (s *Server) ListUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -112,7 +97,6 @@ func (s *Server) ListExpiredUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -143,29 +127,12 @@ func (s *Server) GetSharedFolderContents(c *gin.Context) {
 		return
 	}
 
-	files, err := db.ListChildFilePublic(link.FolderUUID)
+	contents, err := sharedFolderContents(link, link.FolderUUID, link.FolderName)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	ownerID := fmt.Sprint(link.CreatedBy)
-	folders, err := db.ListChildFolder(link.FolderUUID, ownerID, sdk.SortAsc, shared.MAXPAGELIMIT, 0)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
-		return
-	}
-
-	files = nonNil(files)
-	folders = nonNil(folders)
-
-	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
-		FolderName:  link.FolderName,
-		FolderUUID:  link.FolderUUID,
-		Files:       files,
-		Folders:     folders,
-		AllowUpload: link.AllowUpload,
-		MaxFileSize: uploadLimitForLink(link),
-	})
+	c.JSON(http.StatusOK, contents)
 }
 
 // BrowseSharedSubFolder — GET /share/folder/:token/browse/:subFolderUUID
@@ -186,35 +153,18 @@ func (s *Server) BrowseSharedSubFolder(c *gin.Context) {
 		return
 	}
 
-	ownerID := fmt.Sprint(link.CreatedBy)
-	subFolder, err := db.GetFolder(subFolderUUID, ownerID)
+	subFolder, err := db.GetFolder(subFolderUUID, fmt.Sprint(link.CreatedBy))
 	if err != nil {
 		respond(c, http.StatusNotFound, "folder not found", nil)
 		return
 	}
 
-	files, err := db.ListChildFilePublic(subFolderUUID)
+	contents, err := sharedFolderContents(link, subFolder.UUID, subFolder.Name)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	folders, err := db.ListChildFolder(subFolderUUID, ownerID, sdk.SortAsc, shared.MAXPAGELIMIT, 0)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
-		return
-	}
-
-	files = nonNil(files)
-	folders = nonNil(folders)
-
-	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
-		FolderName:  subFolder.Name,
-		FolderUUID:  subFolder.UUID,
-		Files:       files,
-		Folders:     folders,
-		AllowUpload: link.AllowUpload,
-		MaxFileSize: uploadLimitForLink(link),
-	})
+	c.JSON(http.StatusOK, contents)
 }
 
 // UploadToSharedFolder — POST /share/folder/:token/upload
@@ -234,30 +184,21 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 	if !authed {
 		creatorID = link.CreatedBy
 	}
-	creatorIDStr := fmt.Sprint(creatorID)
 
-	creator, err := db.GetUserByIDStr(creatorIDStr)
+	creator, err := db.GetUserByID(creatorID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	maxFileSize := effectiveMaxFileSize(link.MaxFileSize)
-
-	if creator.Quota != 0 {
-		totalUsed, err := db.GetUserUsage(creatorID)
-		if err != nil {
-			respond(c, http.StatusInternalServerError, "", err)
-			return
-		}
-		if totalUsed >= creator.Quota {
-			respond(c, http.StatusUnprocessableEntity, "", errors.New("creator quota reached"))
-			return
-		}
-		remaining := creator.Quota - totalUsed
-		if remaining < maxFileSize {
-			maxFileSize = remaining
-		}
+	maxFileSize, overQuota, err := userUploadLimit(creator, effectiveMaxFileSize(link.MaxFileSize))
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if overQuota {
+		respond(c, http.StatusUnprocessableEntity, "", errors.New("creator quota reached"))
+		return
 	}
 
 	// Determine target folder (query param ?folder=<uuid>, must be in shared subtree)
@@ -283,110 +224,32 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		return
 	}
 
-	var fileID string
-	var filename, extension string
-	var total int64
-	var checksum string
-	contentType := "application/octet-stream"
-
+	fileStored := false
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			respond(c, http.StatusBadRequest, "", err)
+			respond(c, readFailureStatus(err), "", err)
 			return
 		}
 
 		if part.FormName() == "file" {
-			filename = filepath.Base(part.FileName())
-			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
-
-			buf := make([]byte, shared.CONTENTSNIFFLEN)
-			n, err := io.ReadFull(part, buf)
-			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				respond(c, readFailureStatus(err), "", err)
+			if _, err := s.storeFilePart(part, creatorID, targetFolderUUID, maxFileSize); err != nil {
+				respond(c, uploadFailureStatus(err), "", err)
 				return
 			}
-			contentType = http.DetectContentType(buf[:n])
-
-			fileID, err = db.CreateFile(&sdk.File{
-				Name:      filename,
-				Extension: extension,
-				MimeType:  contentType,
-				Parent:    targetFolderUUID,
-				CreatedBy: creatorID,
-			})
-			if err != nil {
-				respond(c, http.StatusInternalServerError, "", err)
-				return
-			}
-
-			if err := shared.EnsureBlobDir(s.fs, fileID); err != nil {
-				_ = db.DeleteFile(fileID, creatorIDStr)
-				respond(c, http.StatusInternalServerError, "", err)
-				return
-			}
-
-			dst, err := s.fs.Create(shared.BlobPath(fileID))
-			if err != nil {
-				_ = db.DeleteFile(fileID, creatorIDStr)
-				respond(c, http.StatusInternalServerError, "", err)
-				return
-			}
-
-			hasher := sha256.New()
-			mw := io.MultiWriter(dst, hasher)
-
-			written, err := io.Copy(mw, bytes.NewReader(buf[:n]))
-			if err != nil {
-				_ = db.DeleteFile(fileID, creatorIDStr)
-				respond(c, http.StatusInternalServerError, "", err)
-				return
-			}
-			total += written
-
-			written, err = copyAtMost(mw, part, maxFileSize-total)
-			_ = dst.Close()
-			if err != nil {
-				_ = s.fs.Remove(shared.BlobPath(fileID))
-				_ = db.DeleteFile(fileID, creatorIDStr)
-				var maxErr *http.MaxBytesError
-				if errors.As(err, &maxErr) || errors.Is(err, errFileTooLarge) || errors.Is(err, http.ErrBodyReadAfterClose) {
-					respond(c, http.StatusRequestEntityTooLarge, "", errors.New("file too large"))
-					return
-				}
-				respond(c, http.StatusInternalServerError, "", err)
-				return
-			}
-			total += written
-			checksum = hex.EncodeToString(hasher.Sum(nil))
+			fileStored = true
 		}
 
-		_ = part.Close()
+		if err := part.Close(); err != nil {
+			logger.Errorf("close shared upload part: %v", err)
+		}
 	}
 
-	if fileID == "" {
+	if !fileStored {
 		respond(c, http.StatusBadRequest, "no file provided", nil)
-		return
-	}
-
-	if err := db.UpdateFile(sdk.File{
-		UUID:      fileID,
-		FileSize:  total,
-		Checksum:  checksum,
-		Extension: extension,
-		Name:      filename,
-		MimeType:  contentType,
-		Parent:    targetFolderUUID,
-	}, creatorIDStr); err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
-		return
-	}
-
-	if err := db.UpdateUsage(creatorID, total); err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
@@ -417,27 +280,33 @@ func (s *Server) DownloadSharedFolderFile(c *gin.Context) {
 		return
 	}
 
-	path := shared.BlobPath(file.UUID)
-	fileData, err := s.fs.Open(path)
+	s.streamFile(c, file)
+}
+
+// sharedFolderContents lists what a share link shows of the folder folderUUID
+// (the shared folder itself or one beneath it): the files and subfolders the
+// link owner has there, plus how large an upload the link allows.
+func sharedFolderContents(link sdk.ShareFolderLink, folderUUID, folderName string) (sdk.V1SharedFolderContentsResponse, error) {
+	// The db folder lookups take the user id as a string.
+	ownerID := fmt.Sprint(link.CreatedBy)
+
+	files, err := db.ListChildFilePublic(folderUUID)
 	if err != nil {
-		if errors.Is(err, afero.ErrFileNotFound) {
-			respond(c, http.StatusNotFound, "file not found on disk", nil)
-			return
-		}
-		respond(c, http.StatusInternalServerError, "", err)
-		return
+		return sdk.V1SharedFolderContentsResponse{}, err
 	}
-	defer func() { _ = fileData.Close() }()
-
-	c.Header("Content-Type", file.MimeType)
-	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
-	c.Writer.Flush()
-
-	if _, err := io.Copy(c.Writer, fileData); err != nil {
-		c.Status(http.StatusInternalServerError)
+	folders, err := db.ListChildFolder(folderUUID, ownerID, sdk.SortAsc, shared.MAXPAGELIMIT, 0)
+	if err != nil {
+		return sdk.V1SharedFolderContentsResponse{}, err
 	}
+
+	return sdk.V1SharedFolderContentsResponse{
+		FolderName:  folderName,
+		FolderUUID:  folderUUID,
+		Files:       nonNil(files),
+		Folders:     nonNil(folders),
+		AllowUpload: link.AllowUpload,
+		MaxFileSize: uploadLimitForLink(link),
+	}, nil
 }
 
 // effectiveMaxFileSize returns linkMax if it is non-zero, otherwise the server default.
@@ -454,38 +323,32 @@ func effectiveMaxFileSize(linkMax int64) int64 {
 func uploadLimitForLink(link sdk.ShareFolderLink) int64 {
 	limit := effectiveMaxFileSize(link.MaxFileSize)
 
-	owner, err := db.GetUserByIDStr(fmt.Sprint(link.CreatedBy))
+	owner, err := db.GetUserByID(link.CreatedBy)
 	if err != nil {
 		logger.Errorf("get share link owner: %v", err)
 		return limit
 	}
-	if owner.Quota == 0 {
-		return limit
-	}
 
-	used, err := db.GetUserUsage(link.CreatedBy)
+	// An owner over quota gets a limit of 0, so over-quota needs no handling.
+	ownerLimit, _, err := userUploadLimit(owner, limit)
 	if err != nil {
 		logger.Errorf("get share link owner usage: %v", err)
 		return limit
 	}
-
-	remaining := owner.Quota - used
-	if remaining <= 0 {
-		return 0
-	}
-	if remaining < limit {
-		return remaining
-	}
-	return limit
+	return ownerLimit
 }
 
-// resolveShareFolderLink is a helper that fetches the share folder link, handles
-// not-found and auth checks, and returns false (having written the response) on failure.
+// resolveShareFolderLink fetches the share folder link named by the :token
+// param, checks the caller may use it, and returns false (having written the
+// response) on failure.
 func (s *Server) resolveShareFolderLink(c *gin.Context) (sdk.ShareFolderLink, bool) {
-	token := c.Param("token")
-	link, err := db.GetShareFolderLink(token)
-	if err != nil {
+	link, err := db.GetShareFolderLink(c.Param("token"))
+	if errors.Is(err, sql.ErrNoRows) {
 		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		return sdk.ShareFolderLink{}, false
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return sdk.ShareFolderLink{}, false
 	}
 	if link.RequireLogin && !s.isAuthenticated(c) {

@@ -70,41 +70,41 @@ type User struct {
 }
 
 type ShareLink struct {
-	ID           int64      `json:"id"`
-	Token        string     `json:"token"`
-	FileID       string     `json:"file_id"`
-	CreatedBy    int64      `json:"created_by"`
-	ExpiresAt    *time.Time `json:"expires_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	RequireLogin bool       `json:"require_login"`
-	LastAccessed *time.Time `json:"last_accessed"`
+	ID           int64      `json:"id" db:"id"`
+	Token        string     `json:"token" db:"token"`
+	FileID       string     `json:"file_id" db:"file_id"`
+	CreatedBy    int64      `json:"created_by" db:"created_by"`
+	ExpiresAt    *time.Time `json:"expires_at" db:"expires_at"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	RequireLogin bool       `json:"require_login" db:"require_login"`
+	LastAccessed *time.Time `json:"last_accessed" db:"last_accessed"`
 }
 
 type ShareLinkWithFileName struct {
-	ID           int64      `json:"id"`
-	Token        string     `json:"token"`
-	FileID       string     `json:"file_id"`
-	FileName     string     `json:"file_name"`
-	CreatedBy    int64      `json:"created_by"`
-	ExpiresAt    *time.Time `json:"expires_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	RequireLogin bool       `json:"require_login"`
-	LastAccessed *time.Time `json:"last_accessed"`
+	ID           int64      `json:"id" db:"id"`
+	Token        string     `json:"token" db:"token"`
+	FileID       string     `json:"file_id" db:"file_id"`
+	FileName     string     `json:"file_name" db:"file_name"`
+	CreatedBy    int64      `json:"created_by" db:"created_by"`
+	ExpiresAt    *time.Time `json:"expires_at" db:"expires_at"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	RequireLogin bool       `json:"require_login" db:"require_login"`
+	LastAccessed *time.Time `json:"last_accessed" db:"last_accessed"`
 }
 
 type ShareFolderLink struct {
-	ID           int64      `json:"id"`
-	Token        string     `json:"token"`
-	FolderUUID   string     `json:"folder_uuid"`
-	FolderName   string     `json:"folder_name"`
-	FolderIntID  int64      `json:"-"` // server-only: integer FK used for subtree checks
-	CreatedBy    int64      `json:"created_by"`
-	ExpiresAt    *time.Time `json:"expires_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	RequireLogin bool       `json:"require_login"`
-	AllowUpload  bool       `json:"allow_upload"`
-	MaxFileSize  int64      `json:"max_file_size"`
-	LastAccessed *time.Time `json:"last_accessed"`
+	ID           int64      `json:"id" db:"id"`
+	Token        string     `json:"token" db:"token"`
+	FolderUUID   string     `json:"folder_uuid" db:"folder_uuid"`
+	FolderName   string     `json:"folder_name" db:"folder_name"`
+	FolderIntID  int64      `json:"-" db:"folder_id"` // server-only: integer FK used for subtree checks
+	CreatedBy    int64      `json:"created_by" db:"created_by"`
+	ExpiresAt    *time.Time `json:"expires_at" db:"expires_at"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	RequireLogin bool       `json:"require_login" db:"require_login"`
+	AllowUpload  bool       `json:"allow_upload" db:"allow_upload"`
+	MaxFileSize  int64      `json:"max_file_size" db:"max_file_size"`
+	LastAccessed *time.Time `json:"last_accessed" db:"last_accessed"`
 }
 
 type SessionInfo struct {
@@ -214,9 +214,9 @@ type MessageResponse struct {
 // InitUploadRequest starts a chunked upload session (POST /v1/upload).
 // Parent is the destination folder's UUID, or "" for the root folder.
 type InitUploadRequest struct {
-	Name   string `json:"name"`
-	Size   int64  `json:"size"`
-	Parent string `json:"parent,omitempty"`
+	Name   string `json:"name" binding:"required"`
+	Size   int64  `json:"size" binding:"required,gt=0"`
+	Parent string `json:"parent,omitempty" binding:"omitempty,uuid"`
 }
 
 // UploadChunkRange is a byte range [Start, End) of a file the server has

@@ -25,6 +25,10 @@ import (
 	"github.com/spf13/afero"
 )
 
+// maxParentFieldBytes bounds the "parent" multipart field, which only ever
+// holds a folder UUID.
+const maxParentFieldBytes = 1024
+
 // zipEntry is one file to place in a streamed zip archive.
 type zipEntry struct {
 	Name     string // path inside the archive
@@ -34,9 +38,10 @@ type zipEntry struct {
 
 // computeUploadLimit derives the max upload size a user may use for a single
 // request. A quota of 0 means unlimited, so the limit is just envMax. With a
-// non-zero quota, usage at or beyond it reports overQuota=true; otherwise the
-// limit is whichever is smaller of the remaining quota and envMax.
-func computeUploadLimit(quota, used, envMax int64) (limit int64, overQuota bool) {
+// non-zero quota, usage at or beyond it returns true for the second value
+// (over quota); otherwise the limit is whichever is smaller of the remaining
+// quota and envMax.
+func computeUploadLimit(quota, used, envMax int64) (int64, bool) {
 	if quota == 0 {
 		return envMax, false
 	}
@@ -141,9 +146,15 @@ func (s *Server) Upload(c *gin.Context) {
 
 		switch part.FormName() {
 		case "parent":
-			buf, err := io.ReadAll(io.LimitReader(part, 1024))
+			// Read one byte past the max so an oversized value is rejected
+			// instead of silently truncated into a different folder UUID.
+			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes+1))
 			if err != nil {
 				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes for parent", err)
+				return
+			}
+			if len(buf) > maxParentFieldBytes {
+				respond(c, http.StatusBadRequest, "parent field too large", nil)
 				return
 			}
 			parent = string(buf)
@@ -157,8 +168,8 @@ func (s *Server) Upload(c *gin.Context) {
 			filename = filepath.Base(part.FileName())
 			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
-			// Detect content type (read first 512 bytes) only if this is the first part
-			buf := make([]byte, 512)
+			// Only the first part is sniffed for its content type.
+			buf := make([]byte, shared.CONTENTSNIFFLEN)
 			n, err := io.ReadAtLeast(part, buf, 1)
 			if err != nil && err != io.ErrUnexpectedEOF {
 				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes", err)
@@ -180,7 +191,6 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 
-			// Create file record in database
 			createdAt = time.Now().UTC()
 			fileRecord := &sdk.File{
 				Name:      filename,
@@ -205,7 +215,6 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 
-			// Create destination file
 			dstPath := shared.BlobPath(fileID)
 			dst, err := s.fs.Create(dstPath)
 			if err != nil {
@@ -276,7 +285,6 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
-	// Update file size in database
 	err = db.UpdateFile(sdk.File{
 		UUID:      fileID,
 		FileSize:  total,

@@ -6,6 +6,20 @@ import (
 	"time"
 )
 
+const (
+	loginIPMaxAttempts = 20
+	loginIPWindow      = time.Minute
+
+	loginEmailMaxAttempts = 5
+	loginEmailWindow      = 15 * time.Minute
+
+	forgotPasswordIPMaxAttempts = 5
+	forgotPasswordIPWindow      = 15 * time.Minute
+
+	forgotPasswordEmailMaxAttempts = 3
+	forgotPasswordEmailWindow      = time.Hour
+)
+
 // slidingWindowLimiter counts recent events per key and rejects once a key
 // exceeds max events within window. It's process-local (no shared store),
 // which is sufficient for Avenue's single-instance deployment model and
@@ -63,11 +77,11 @@ func (l *slidingWindowLimiter) reset(key string) {
 // attacker, while the per-account limiter stops credential-stuffing spread
 // across many source IPs from ever locking onto one account.
 var (
-	loginIPLimiter    = newSlidingWindowLimiter(20, time.Minute)
-	loginEmailLimiter = newSlidingWindowLimiter(5, 15*time.Minute)
+	loginIPLimiter    = newSlidingWindowLimiter(loginIPMaxAttempts, loginIPWindow)
+	loginEmailLimiter = newSlidingWindowLimiter(loginEmailMaxAttempts, loginEmailWindow)
 
-	forgotPasswordIPLimiter    = newSlidingWindowLimiter(5, 15*time.Minute)
-	forgotPasswordEmailLimiter = newSlidingWindowLimiter(3, time.Hour)
+	forgotPasswordIPLimiter    = newSlidingWindowLimiter(forgotPasswordIPMaxAttempts, forgotPasswordIPWindow)
+	forgotPasswordEmailLimiter = newSlidingWindowLimiter(forgotPasswordEmailMaxAttempts, forgotPasswordEmailWindow)
 )
 
 func normalizeEmailKey(email string) string {

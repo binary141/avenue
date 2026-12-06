@@ -147,10 +147,7 @@ func (s *Server) ResetPassword(c *gin.Context) {
 }
 
 func (s *Server) AdminSendPasswordReset(c *gin.Context) {
-	caller, ok := requireAdmin(c)
-	if !ok {
-		return
-	}
+	caller := c.MustGet(adminCallerKey).(sdk.User)
 
 	targetID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
 	if err != nil {

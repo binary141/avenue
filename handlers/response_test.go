@@ -3,6 +3,7 @@ package handlers
 import "testing"
 
 func TestContentDispositionAttachmentEscapesQuotes(t *testing.T) {
+	t.Parallel()
 	got := contentDispositionAttachment(`evil".pdf`)
 	want := `attachment; filename="evil\".pdf"`
 	if got != want {
@@ -11,6 +12,7 @@ func TestContentDispositionAttachmentEscapesQuotes(t *testing.T) {
 }
 
 func TestContentDispositionAttachmentStripsCRLF(t *testing.T) {
+	t.Parallel()
 	got := contentDispositionAttachment("evil\r\nX-Injected: yes")
 	if got == "" {
 		t.Fatal("expected a non-empty header value")

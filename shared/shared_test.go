@@ -7,7 +7,9 @@ import (
 )
 
 func TestCheckBlobRootWritable(t *testing.T) {
+	t.Parallel()
 	t.Run("writable", func(t *testing.T) {
+		t.Parallel()
 		fs := afero.NewMemMapFs()
 		if err := CheckBlobRootWritable(fs); err != nil {
 			t.Fatalf("expected no error, got %v", err)
@@ -18,6 +20,7 @@ func TestCheckBlobRootWritable(t *testing.T) {
 	})
 
 	t.Run("read-only", func(t *testing.T) {
+		t.Parallel()
 		fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
 		if err := CheckBlobRootWritable(fs); err == nil {
 			t.Fatal("expected error for read-only filesystem, got nil")
@@ -26,6 +29,7 @@ func TestCheckBlobRootWritable(t *testing.T) {
 }
 
 func TestParsePagination(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		pageStr    string
@@ -94,6 +98,7 @@ func TestParsePagination(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			page, limit, offset := ParsePagination(tt.pageStr, tt.limitStr)
 			if page != tt.wantPage {
 				t.Errorf("page = %d, want %d", page, tt.wantPage)

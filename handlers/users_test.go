@@ -9,6 +9,7 @@ import (
 func ptr[T any](v T) *T { return &v }
 
 func TestValidateProfileUpdate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		callerID      string
@@ -111,6 +112,7 @@ func TestValidateProfileUpdate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			err := validateProfileUpdate(tt.callerID, tt.callerIsAdmin, tt.req, tt.emailConflict, tt.hasOtherAdmin)
 			if tt.wantErr == "" {
 				if err != nil {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestGenerateTokenLengthAndCharset(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 100; i++ {
 		token, err := generateToken()
 		if err != nil {
@@ -23,6 +24,7 @@ func TestGenerateTokenLengthAndCharset(t *testing.T) {
 }
 
 func TestGenerateTokenIsRandom(t *testing.T) {
+	t.Parallel()
 	seen := make(map[string]bool)
 	for i := 0; i < 50; i++ {
 		token, err := generateToken()

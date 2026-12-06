@@ -3,6 +3,7 @@ package handlers
 import "testing"
 
 func TestExtractSessionToken(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		authHeader string
@@ -63,6 +64,7 @@ func TestExtractSessionToken(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			token, ok := extractSessionToken(tt.authHeader, tt.queryToken)
 			if ok != tt.wantOK {
 				t.Errorf("ok = %v, want %v", ok, tt.wantOK)

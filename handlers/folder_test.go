@@ -9,6 +9,7 @@ import (
 )
 
 func TestBuildBreadcrumbs(t *testing.T) {
+	t.Parallel()
 	root := sdk.Folder{UUID: shared.ROOTFOLDERID, Name: "root"}
 	docs := sdk.Folder{UUID: "docs-uuid", Name: "Docs"}
 	photos := sdk.Folder{UUID: "photos-uuid", Name: "Photos"}
@@ -58,6 +59,7 @@ func TestBuildBreadcrumbs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := buildBreadcrumbs(tt.folderID, tt.folderParents)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("buildBreadcrumbs() = %+v, want %+v", got, tt.want)

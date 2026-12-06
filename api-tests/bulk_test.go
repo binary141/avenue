@@ -8,6 +8,7 @@ import (
 )
 
 func TestBulkDeleteAndRestore(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 
 	folderName := uniqueName("bulk-folder")
@@ -77,6 +78,7 @@ func TestBulkDeleteAndRestore(t *testing.T) {
 }
 
 func TestBulkMove(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 
 	destName := uniqueName("bulk-move-dest")

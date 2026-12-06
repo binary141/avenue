@@ -22,7 +22,8 @@ func readParts(t *testing.T, r *http.Request) []formPart {
 	t.Helper()
 	mr, err := r.MultipartReader()
 	if err != nil {
-		t.Fatalf("multipart reader: %v", err)
+		t.Errorf("multipart reader: %v", err)
+		return nil
 	}
 	var parts []formPart
 	for {
@@ -31,9 +32,14 @@ func readParts(t *testing.T, r *http.Request) []formPart {
 			break
 		}
 		if err != nil {
-			t.Fatalf("next part: %v", err)
+			t.Errorf("next part: %v", err)
+			break
 		}
-		b, _ := io.ReadAll(p)
+		b, err := io.ReadAll(p)
+		if err != nil {
+			t.Errorf("read part %q: %v", p.FormName(), err)
+			break
+		}
 		parts = append(parts, formPart{Name: p.FormName(), Filename: p.FileName(), Body: string(b)})
 	}
 	return parts
@@ -42,6 +48,7 @@ func readParts(t *testing.T, r *http.Request) []formPart {
 // The handler (handlers.CompleteUpload / UploadFile) reads parent before file,
 // so the SDK must write parent first and never write it when it's empty.
 func TestUploadFileMultipartShape(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		label     string
 		parent    string
@@ -66,6 +73,7 @@ func TestUploadFileMultipartShape(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			var gotMethod, gotPath string
 			var gotParts []formPart
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +110,7 @@ func TestUploadFileMultipartShape(t *testing.T) {
 }
 
 func TestUploadToSharedFolderShape(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		label   string
 		target  string
@@ -113,6 +122,7 @@ func TestUploadToSharedFolderShape(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			var gotURI string
 			var gotParts []formPart
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +151,7 @@ func TestUploadToSharedFolderShape(t *testing.T) {
 // The chunk contract is: raw bytes as the body, Content-Range "bytes
 // start-(end-1)/total", and X-Chunk-Checksum "sha256:<hex of the chunk>".
 func TestUploadChunkHeaders(t *testing.T) {
+	t.Parallel()
 	const chunk = "0123456789"
 	sum := sha256.Sum256([]byte(chunk))
 	wantChecksum := "sha256:" + hex.EncodeToString(sum[:])
@@ -151,7 +162,11 @@ func TestUploadChunkHeaders(t *testing.T) {
 		gotMethod, gotPath = r.Method, r.URL.Path
 		gotRange = r.Header.Get("Content-Range")
 		gotChecksum = r.Header.Get("X-Chunk-Checksum")
-		gotBody, _ = io.ReadAll(r.Body)
+		var readErr error
+		gotBody, readErr = io.ReadAll(r.Body)
+		if readErr != nil {
+			t.Errorf("read chunk body: %v", readErr)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"uploadId":"up-1","bytesReceived":10}`))
 	}))
@@ -183,6 +198,7 @@ func TestUploadChunkHeaders(t *testing.T) {
 // A 409 means the chunk's offset didn't match what the server has. The SDK
 // reports the server's real offset instead of an error, so callers can resend.
 func TestUploadChunkConflictReturnsServerOffset(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
@@ -204,6 +220,7 @@ func TestUploadChunkConflictReturnsServerOffset(t *testing.T) {
 // matching handlers' initUploadRequest (name, size, parent), and return the
 // File that complete responds with.
 func TestUploadFileChunkedProtocol(t *testing.T) {
+	t.Parallel()
 	const content = "hello chunked world"
 	var steps []string
 	var initBody map[string]any
@@ -221,7 +238,9 @@ func TestUploadFileChunkedProtocol(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"uploadId":"up-9","bytesReceived":0}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/upload/up-9/chunk":
-			_, _ = io.ReadAll(r.Body)
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				t.Errorf("read chunk body: %v", err)
+			}
 			_, _ = w.Write([]byte(`{"uploadId":"up-9","bytesReceived":19}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/upload/up-9/complete":
 			w.WriteHeader(http.StatusCreated)

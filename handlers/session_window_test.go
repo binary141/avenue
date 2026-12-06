@@ -8,6 +8,7 @@ import (
 )
 
 func TestSessionWindow(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		clientType string
 		want       time.Duration
@@ -19,8 +20,11 @@ func TestSessionWindow(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := sessionWindow(tt.clientType); got != tt.want {
-			t.Errorf("sessionWindow(%q) = %v, want %v", tt.clientType, got, tt.want)
-		}
+		t.Run("client type "+tt.clientType, func(t *testing.T) {
+			t.Parallel()
+			if got := sessionWindow(tt.clientType); got != tt.want {
+				t.Errorf("sessionWindow(%q) = %v, want %v", tt.clientType, got, tt.want)
+			}
+		})
 	}
 }

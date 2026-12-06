@@ -27,6 +27,7 @@ func listRoot(t *testing.T, client *sdk.Client, h http.Header) []sdk.FolderItem 
 }
 
 func TestFolderLifecycle(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 	name := uniqueName("folder")
 
@@ -82,6 +83,7 @@ func TestFolderLifecycle(t *testing.T) {
 }
 
 func TestFolderListSortByName(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 
 	// Prefixed so alphabetical order is unambiguous regardless of whatever

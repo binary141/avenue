@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -50,60 +51,17 @@ func filesItemNames(items []sdk.FolderItem) []string {
 	return names
 }
 
-func filesEqualStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func filesMustCreateFolder(t *testing.T, client *sdk.Client, h http.Header, name, parent string) string {
-	t.Helper()
-	if err := client.CreateFolder(h, name, parent); err != nil {
-		t.Fatalf("CreateFolder(%q): %v", name, err)
-	}
-	item := findItem(listFilesFolder(t, client, h, parent, sdk.ListOptions{Page: 1, Limit: 200}).Items, "folder", name)
-	if item == nil {
-		t.Fatalf("created folder %q not found in %q", name, parent)
-	}
-	return item.UUID
-}
-
-func filesMustUpload(t *testing.T, client *sdk.Client, h http.Header, name, content, parent string) sdk.File {
-	t.Helper()
-	file, err := client.UploadFile(h, name, strings.NewReader(content), parent)
-	if err != nil {
-		t.Fatalf("UploadFile(%q): %v", name, err)
-	}
-	return file
-}
-
-func readFilesBody(t *testing.T, resp *http.Response) []byte {
-	t.Helper()
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	return body
-}
-
 func TestUploadDuplicateNamesAreRenamed(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
 
-	first := filesMustUpload(t, client, h, "report.txt", "one", ws)
-	second := filesMustUpload(t, client, h, "report.txt", "two", ws)
-	third := filesMustUpload(t, client, h, "report.txt", "three", ws)
+	first := mustUpload(t, client, h, "report.txt", "one", ws)
+	second := mustUpload(t, client, h, "report.txt", "two", ws)
+	third := mustUpload(t, client, h, "report.txt", "three", ws)
 
 	want := []string{"report.txt", "report (1).txt", "report (2).txt"}
 	got := []string{first.Name, second.Name, third.Name}
-	if !filesEqualStrings(got, want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("uploaded names = %v, want %v", got, want)
 	}
 
@@ -111,7 +69,7 @@ func TestUploadDuplicateNamesAreRenamed(t *testing.T) {
 	if err := client.DeleteFile(h, first.UUID); err != nil {
 		t.Fatalf("DeleteFile: %v", err)
 	}
-	reused := filesMustUpload(t, client, h, "report.txt", "four", ws)
+	reused := mustUpload(t, client, h, "report.txt", "four", ws)
 	if reused.Name != "report.txt" {
 		t.Errorf("name after trashing the original = %q, want %q", reused.Name, "report.txt")
 	}
@@ -120,10 +78,10 @@ func TestUploadDuplicateNamesAreRenamed(t *testing.T) {
 func TestUploadSameNameInDifferentFolders(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
-	sub := filesMustCreateFolder(t, client, h, "sub", ws)
+	sub := mustCreateFolder(t, client, h, "sub", ws)
 
-	filesMustUpload(t, client, h, "same.txt", "a", ws)
-	inSub := filesMustUpload(t, client, h, "same.txt", "b", sub)
+	mustUpload(t, client, h, "same.txt", "a", ws)
+	inSub := mustUpload(t, client, h, "same.txt", "b", sub)
 	if inSub.Name != "same.txt" {
 		t.Errorf("name in a different folder = %q, want it left unchanged", inSub.Name)
 	}
@@ -142,7 +100,7 @@ func TestUploadSmallFileIsStoredVerbatim(t *testing.T) {
 	client, h, ws := filesWorkspace(t)
 
 	const content = "tiny"
-	file := filesMustUpload(t, client, h, "tiny.txt", content, ws)
+	file := mustUpload(t, client, h, "tiny.txt", content, ws)
 	if file.FileSize != int64(len(content)) {
 		t.Errorf("file size = %d, want %d", file.FileSize, len(content))
 	}
@@ -151,7 +109,7 @@ func TestUploadSmallFileIsStoredVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DownloadFile: %v", err)
 	}
-	if body := readFilesBody(t, resp); string(body) != content {
+	if body := readBody(t, resp); string(body) != content {
 		t.Errorf("downloaded %d bytes, want exactly %d (%q)", len(body), len(content), content)
 	}
 }
@@ -161,7 +119,7 @@ func TestFileDownloadRoundTrip(t *testing.T) {
 	client, h, ws := filesWorkspace(t)
 
 	content := filesBody("round trip content\nwith a second line")
-	file := filesMustUpload(t, client, h, "round trip.txt", content, ws)
+	file := mustUpload(t, client, h, "round trip.txt", content, ws)
 
 	sum := sha256.Sum256([]byte(content))
 	if file.Checksum != hex.EncodeToString(sum[:]) {
@@ -179,7 +137,7 @@ func TestFileDownloadRoundTrip(t *testing.T) {
 		t.Fatalf("DownloadFile: %v", err)
 	}
 	disposition := resp.Header.Get("Content-Disposition")
-	if body := readFilesBody(t, resp); string(body) != content {
+	if body := readBody(t, resp); string(body) != content {
 		t.Errorf("downloaded body = %q, want %q", body, content)
 	}
 	if !strings.HasPrefix(disposition, "attachment;") || !strings.Contains(disposition, "round trip.txt") {
@@ -191,7 +149,7 @@ func TestUploadStripsDirectoryFromFilename(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
 
-	file := filesMustUpload(t, client, h, "../../etc/passwd.txt", "x", ws)
+	file := mustUpload(t, client, h, "../../etc/passwd.txt", "x", ws)
 	if file.Name != "passwd.txt" {
 		t.Errorf("name = %q, want path components stripped to %q", file.Name, "passwd.txt")
 	}
@@ -200,8 +158,8 @@ func TestUploadStripsDirectoryFromFilename(t *testing.T) {
 func TestMoveFile(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
-	dest := filesMustCreateFolder(t, client, h, "dest", ws)
-	file := filesMustUpload(t, client, h, "moveme.txt", "x", ws)
+	dest := mustCreateFolder(t, client, h, "dest", ws)
+	file := mustUpload(t, client, h, "moveme.txt", "x", ws)
 
 	if err := client.MoveFile(h, file.UUID, dest); err != nil {
 		t.Fatalf("MoveFile: %v", err)
@@ -225,7 +183,7 @@ func TestMoveFileIntoAnotherUsersFolderIsRefused(t *testing.T) {
 	client, _, bob, _ := sharedUsers(t)
 	_, _, ws := filesWorkspace(t)
 
-	file := filesMustUpload(t, client, bob.h, uniqueName("bob")+".txt", "x", "")
+	file := mustUpload(t, client, bob.h, uniqueName("bob")+".txt", "x", "")
 	cleanupFile(t, client, bob.h, file.UUID)
 
 	// Bob can't even see alice's workspace, so the move is refused outright.
@@ -236,12 +194,12 @@ func TestMoveFileIntoAnotherUsersFolderIsRefused(t *testing.T) {
 func TestSearchFiles(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
-	sub := filesMustCreateFolder(t, client, h, "sub", ws)
+	sub := mustCreateFolder(t, client, h, "sub", ws)
 
 	for _, name := range []string{"100%.txt", "100x.txt", "a_b.txt", "axb.txt", "Report.txt"} {
-		filesMustUpload(t, client, h, name, "x", ws)
+		mustUpload(t, client, h, name, "x", ws)
 	}
-	filesMustUpload(t, client, h, "100elsewhere.txt", "x", sub)
+	mustUpload(t, client, h, "100elsewhere.txt", "x", sub)
 
 	tests := []struct {
 		name   string
@@ -269,7 +227,7 @@ func TestSearchFiles(t *testing.T) {
 				got = append(got, f.Name)
 			}
 			sort.Strings(got)
-			if !filesEqualStrings(got, tt.want) && !(len(got) == 0 && len(tt.want) == 0) {
+			if !slices.Equal(got, tt.want) && len(got)+len(tt.want) > 0 {
 				t.Errorf("SearchFiles(%q) = %v, want %v", tt.query, got, tt.want)
 			}
 		})
@@ -280,11 +238,11 @@ func TestListFolderContentsOrderingFilteringAndPaging(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
 
-	filesMustCreateFolder(t, client, h, "b-folder", ws)
-	filesMustCreateFolder(t, client, h, "a-folder", ws)
-	filesMustUpload(t, client, h, "c.txt", strings.Repeat("c", 900), ws)
-	filesMustUpload(t, client, h, "a.txt", strings.Repeat("a", 600), ws)
-	filesMustUpload(t, client, h, "b.txt", strings.Repeat("b", 700), ws)
+	mustCreateFolder(t, client, h, "b-folder", ws)
+	mustCreateFolder(t, client, h, "a-folder", ws)
+	mustUpload(t, client, h, "c.txt", strings.Repeat("c", 900), ws)
+	mustUpload(t, client, h, "a.txt", strings.Repeat("a", 600), ws)
+	mustUpload(t, client, h, "b.txt", strings.Repeat("b", 700), ws)
 
 	all := func(opts sdk.ListOptions) sdk.V1FolderContentsResponse {
 		opts.Page, opts.Limit = 1, 200
@@ -312,7 +270,7 @@ func TestListFolderContentsOrderingFilteringAndPaging(t *testing.T) {
 			if tt.opts.SortBy == sdk.SortBySize && tt.opts.Type == "" {
 				got = got[2:]
 			}
-			if !filesEqualStrings(got, tt.want) {
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("order = %v, want %v", got, tt.want)
 			}
 		})
@@ -342,7 +300,7 @@ func TestListFolderContentsOrderingFilteringAndPaging(t *testing.T) {
 			got = append(got, filesItemNames(resp.Items)...)
 		}
 		want := []string{"a-folder", "b-folder", "a.txt", "b.txt", "c.txt"}
-		if !filesEqualStrings(got, want) {
+		if !slices.Equal(got, want) {
 			t.Errorf("concatenated pages = %v, want %v", got, want)
 		}
 	})
@@ -371,8 +329,8 @@ func TestListFolderContentsOrderingFilteringAndPaging(t *testing.T) {
 func TestListFolderContentsBreadcrumbs(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
-	outer := filesMustCreateFolder(t, client, h, "outer", ws)
-	inner := filesMustCreateFolder(t, client, h, "inner", outer)
+	outer := mustCreateFolder(t, client, h, "outer", ws)
+	inner := mustCreateFolder(t, client, h, "inner", outer)
 
 	crumbs := listFilesFolder(t, client, h, inner, sdk.ListOptions{}).BreadCrumbs
 	if len(crumbs) != 4 {
@@ -408,7 +366,7 @@ func TestStrangerCannotTouchAnotherUsersFiles(t *testing.T) {
 	client, alice, bob, _ := sharedUsers(t)
 	_, _, ws := filesWorkspace(t)
 
-	file := filesMustUpload(t, client, alice.h, uniqueName("private")+".txt", "secret", ws)
+	file := mustUpload(t, client, alice.h, uniqueName("private")+".txt", "secret", ws)
 
 	resp, err := client.DownloadFile(bob.h, file.UUID)
 	if err == nil {
@@ -442,8 +400,8 @@ func TestTrashRestorePurgeErrors(t *testing.T) {
 	client, h, ws := filesWorkspace(t)
 	const missing = "00000000-0000-0000-0000-000000000000"
 
-	file := filesMustUpload(t, client, h, "live.txt", "x", ws)
-	folder := filesMustCreateFolder(t, client, h, "live-folder", ws)
+	file := mustUpload(t, client, h, "live.txt", "x", ws)
+	folder := mustCreateFolder(t, client, h, "live-folder", ws)
 
 	wantStatus(t, "restore a file that is not trashed", client.RestoreFile(h, file.UUID), http.StatusNotFound)
 	wantStatus(t, "purge a file that is not trashed", client.PurgeFile(h, file.UUID), http.StatusNotFound)
@@ -469,7 +427,7 @@ func TestTrashRestorePurgeErrors(t *testing.T) {
 	wantStatus(t, "download a purged file", err, http.StatusNotFound)
 
 	// Trashed files can't be downloaded or renamed until restored.
-	other := filesMustUpload(t, client, h, "other.txt", "x", ws)
+	other := mustUpload(t, client, h, "other.txt", "x", ws)
 	if err := client.DeleteFile(h, other.UUID); err != nil {
 		t.Fatalf("DeleteFile(other): %v", err)
 	}
@@ -484,12 +442,14 @@ func TestTrashRestorePurgeErrors(t *testing.T) {
 // Not parallel: it asserts on the exact trash totals of the shared user, which
 // any other test that trashes something as that user would change mid-test.
 // Sequential tests run before any parallel test resumes.
+// Not parallel: it compares account-wide trash totals before and after, which
+// other tests trashing files as the same shared user would disturb.
 func TestTrashingFolderHidesAndRestoresNestedContents(t *testing.T) {
 	client, h, ws := filesWorkspace(t)
 
-	parent := filesMustCreateFolder(t, client, h, "parent", ws)
-	child := filesMustCreateFolder(t, client, h, "child", parent)
-	nested := filesMustUpload(t, client, h, "nested.txt", filesBody("nested"), child)
+	parent := mustCreateFolder(t, client, h, "parent", ws)
+	child := mustCreateFolder(t, client, h, "child", parent)
+	nested := mustUpload(t, client, h, "nested.txt", filesBody("nested"), child)
 
 	before, err := client.ListTrash(h, sdk.ListOptions{Page: 1, Limit: 200})
 	if err != nil {
@@ -539,7 +499,7 @@ func TestTrashingFolderHidesAndRestoresNestedContents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download after restore: %v", err)
 	}
-	if body := readFilesBody(t, resp); string(body) != filesBody("nested") {
+	if body := readBody(t, resp); string(body) != filesBody("nested") {
 		t.Errorf("restored file body has %d bytes, want %d", len(body), len(filesBody("nested")))
 	}
 }
@@ -551,7 +511,7 @@ func TestTrashSortingAndPaging(t *testing.T) {
 	names := []string{uniqueName("trash-b") + ".txt", uniqueName("trash-a") + ".txt"}
 	sort.Strings(names)
 	for _, name := range names {
-		f := filesMustUpload(t, client, h, name, strings.Repeat("x", len(name)), ws)
+		f := mustUpload(t, client, h, name, strings.Repeat("x", len(name)), ws)
 		if err := client.DeleteFile(h, f.UUID); err != nil {
 			t.Fatalf("DeleteFile: %v", err)
 		}
@@ -572,10 +532,10 @@ func TestTrashSortingAndPaging(t *testing.T) {
 		return got
 	}
 
-	if got := orderOf(sdk.ListOptions{SortBy: sdk.SortByName, Sort: sdk.SortAsc}); !filesEqualStrings(got, names) {
+	if got := orderOf(sdk.ListOptions{SortBy: sdk.SortByName, Sort: sdk.SortAsc}); !slices.Equal(got, names) {
 		t.Errorf("name asc = %v, want %v", got, names)
 	}
-	if got := orderOf(sdk.ListOptions{SortBy: sdk.SortByName, Sort: sdk.SortDesc}); !filesEqualStrings(got, []string{names[1], names[0]}) {
+	if got := orderOf(sdk.ListOptions{SortBy: sdk.SortByName, Sort: sdk.SortDesc}); !slices.Equal(got, []string{names[1], names[0]}) {
 		t.Errorf("name desc = %v, want %v", got, []string{names[1], names[0]})
 	}
 
@@ -592,12 +552,14 @@ func TestTrashSortingAndPaging(t *testing.T) {
 // trash of the account and the test asserts it ends up empty, so it must not
 // overlap other tests that trash things as the shared user. Sequential tests
 // run before any parallel test resumes.
+// Not parallel: EmptyTrash and the trash totals are account-wide, so running
+// alongside other tests that trash files as the same shared user would race.
 func TestEmptyTrash(t *testing.T) {
 	client, h, ws := filesWorkspace(t)
 
-	file := filesMustUpload(t, client, h, "doomed.txt", "x", ws)
-	folder := filesMustCreateFolder(t, client, h, "doomed-folder", ws)
-	inside := filesMustUpload(t, client, h, "inside.txt", "y", folder)
+	file := mustUpload(t, client, h, "doomed.txt", "x", ws)
+	folder := mustCreateFolder(t, client, h, "doomed-folder", ws)
+	inside := mustUpload(t, client, h, "inside.txt", "y", folder)
 
 	if _, err := client.BulkDelete(h, sdk.BulkDeleteRequest{FileIDs: []string{file.UUID}, FolderIDs: []string{folder}}); err != nil {
 		t.Fatalf("BulkDelete: %v", err)
@@ -633,7 +595,7 @@ func TestBulkValidation(t *testing.T) {
 	_, err = client.BulkMove(h, sdk.BulkMoveRequest{Parent: ws})
 	wantStatus(t, "empty BulkMove", err, http.StatusBadRequest)
 
-	file := filesMustUpload(t, client, h, "f.txt", "x", ws)
+	file := mustUpload(t, client, h, "f.txt", "x", ws)
 	_, err = client.BulkMove(h, sdk.BulkMoveRequest{FileIDs: []string{file.UUID}, Parent: missing})
 	wantStatus(t, "BulkMove to a missing destination", err, http.StatusNotFound)
 }
@@ -642,8 +604,8 @@ func TestBulkMoveFolderIntoDescendantIsRejected(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
 
-	outer := filesMustCreateFolder(t, client, h, "outer", ws)
-	inner := filesMustCreateFolder(t, client, h, "inner", outer)
+	outer := mustCreateFolder(t, client, h, "outer", ws)
+	inner := mustCreateFolder(t, client, h, "inner", outer)
 
 	if _, err := client.BulkMove(h, sdk.BulkMoveRequest{FolderIDs: []string{outer}, Parent: inner}); err == nil {
 		t.Fatal("expected moving a folder into its own descendant to fail")
@@ -661,9 +623,9 @@ func TestBulkMoveFolderIntoDescendantIsRejected(t *testing.T) {
 func TestBulkMoveToRoot(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
-	sub := filesMustCreateFolder(t, client, h, "sub", ws)
+	sub := mustCreateFolder(t, client, h, "sub", ws)
 	name := uniqueName("to-root") + ".txt"
-	file := filesMustUpload(t, client, h, name, "x", sub)
+	file := mustUpload(t, client, h, name, "x", sub)
 	cleanupFile(t, client, h, file.UUID)
 
 	if _, err := client.BulkMove(h, sdk.BulkMoveRequest{FileIDs: []string{file.UUID}, Parent: ""}); err != nil {
@@ -674,106 +636,119 @@ func TestBulkMoveToRoot(t *testing.T) {
 	}
 }
 
-func TestDownloadFilesZip(t *testing.T) {
+// readZipEntries returns the name -> content of every entry in a zip response.
+func readZipEntries(t *testing.T, resp *http.Response) map[string]string {
+	t.Helper()
+
+	body := readBody(t, resp)
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	out := make(map[string]string, len(zr.File))
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		data, err := io.ReadAll(rc)
+		if closeErr := rc.Close(); closeErr != nil {
+			t.Fatalf("close %s: %v", f.Name, closeErr)
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", f.Name, err)
+		}
+		out[f.Name] = string(data)
+	}
+	return out
+}
+
+func TestDownloadFilesZipSeveralFiles(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)
+	one := mustUpload(t, client, h, "one.txt", filesBody("first"), ws)
+	two := mustUpload(t, client, h, "two.txt", filesBody("second"), ws)
 
-	one := filesMustUpload(t, client, h, "one.txt", filesBody("first"), ws)
-	two := filesMustUpload(t, client, h, "two.txt", filesBody("second"), ws)
+	resp, err := client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FileIDs: []string{one.UUID, two.UUID}})
+	if err != nil {
+		t.Fatalf("DownloadFilesZip: %v", err)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
+		t.Errorf("Content-Type = %q, want application/zip", ct)
+	}
+	got := readZipEntries(t, resp)
+	if len(got) != 2 || got["one.txt"] != filesBody("first") || got["two.txt"] != filesBody("second") {
+		t.Errorf("zip entries = %v, want one.txt and two.txt with their contents", got)
+	}
+}
 
-	readZip := func(t *testing.T, resp *http.Response) map[string]string {
-		t.Helper()
-		body := readFilesBody(t, resp)
-		zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
-		if err != nil {
-			t.Fatalf("open zip: %v", err)
+func TestDownloadFilesZipFolderKeepsStructure(t *testing.T) {
+	t.Parallel()
+	client, h, ws := filesWorkspace(t)
+	top := mustCreateFolder(t, client, h, "archive", ws)
+	deep := mustCreateFolder(t, client, h, "deep", top)
+	mustUpload(t, client, h, "top.txt", filesBody("t"), top)
+	mustUpload(t, client, h, "bottom.txt", filesBody("b"), deep)
+
+	resp, err := client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FolderIDs: []string{top}})
+	if err != nil {
+		t.Fatalf("DownloadFilesZip: %v", err)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "archive.zip") {
+		t.Errorf("Content-Disposition = %q, want it to name archive.zip", cd)
+	}
+	got := readZipEntries(t, resp)
+
+	contents := map[string]string{}
+	for name, data := range got {
+		contents[name[strings.LastIndex(name, "/")+1:]] = data
+	}
+	if len(got) != 2 || contents["top.txt"] != filesBody("t") || contents["bottom.txt"] != filesBody("b") {
+		t.Fatalf("zip entries = %v, want top.txt and bottom.txt", got)
+	}
+	for name := range got {
+		if strings.HasSuffix(name, "bottom.txt") && !strings.Contains(name, "deep/") {
+			t.Errorf("entry %q lost its deep/ directory", name)
 		}
-		out := make(map[string]string, len(zr.File))
-		for _, f := range zr.File {
-			rc, err := f.Open()
-			if err != nil {
-				t.Fatalf("open %s: %v", f.Name, err)
-			}
-			data, err := io.ReadAll(rc)
-			_ = rc.Close()
-			if err != nil {
-				t.Fatalf("read %s: %v", f.Name, err)
-			}
-			out[f.Name] = string(data)
-		}
-		return out
+	}
+}
+
+func TestDownloadFilesZipRejectsInvalidSelections(t *testing.T) {
+	t.Parallel()
+	client, h, ws := filesWorkspace(t)
+	file := mustUpload(t, client, h, "one.txt", filesBody("first"), ws)
+	folder := mustCreateFolder(t, client, h, "zip-invalid", ws)
+
+	tests := []struct {
+		name   string
+		req    sdk.DownloadFilesZipRequest
+		status int
+	}{
+		{name: "nothing selected", req: sdk.DownloadFilesZipRequest{}, status: http.StatusBadRequest},
+		{name: "a folder and a file", req: sdk.DownloadFilesZipRequest{FileIDs: []string{file.UUID}, FolderIDs: []string{folder}}, status: http.StatusBadRequest},
+		{name: "two folders", req: sdk.DownloadFilesZipRequest{FolderIDs: []string{folder, ws}}, status: http.StatusBadRequest},
+		{name: "a missing file", req: sdk.DownloadFilesZipRequest{FileIDs: []string{"00000000-0000-0000-0000-000000000000"}}, status: http.StatusNotFound},
 	}
 
-	t.Run("several files", func(t *testing.T) {
-		t.Parallel()
-		resp, err := client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FileIDs: []string{one.UUID, two.UUID}})
-		if err != nil {
-			t.Fatalf("DownloadFilesZip: %v", err)
-		}
-		if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
-			t.Errorf("Content-Type = %q, want application/zip", ct)
-		}
-		got := readZip(t, resp)
-		if len(got) != 2 || got["one.txt"] != filesBody("first") || got["two.txt"] != filesBody("second") {
-			t.Errorf("zip entries = %v, want one.txt and two.txt with their contents", got)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := client.DownloadFilesZip(h, tt.req)
+			wantStatus(t, "DownloadFilesZip", err, tt.status)
+		})
+	}
+}
 
-	t.Run("a folder keeps its directory structure", func(t *testing.T) {
-		t.Parallel()
-		top := filesMustCreateFolder(t, client, h, "archive", ws)
-		deep := filesMustCreateFolder(t, client, h, "deep", top)
-		filesMustUpload(t, client, h, "top.txt", filesBody("t"), top)
-		filesMustUpload(t, client, h, "bottom.txt", filesBody("b"), deep)
+func TestDownloadFilesZipStrangerIsRefused(t *testing.T) {
+	t.Parallel()
+	client, h, ws := filesWorkspace(t)
+	file := mustUpload(t, client, h, "one.txt", filesBody("first"), ws)
+	_, _, bob, _ := sharedUsers(t)
 
-		resp, err := client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FolderIDs: []string{top}})
-		if err != nil {
-			t.Fatalf("DownloadFilesZip: %v", err)
-		}
-		if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "archive.zip") {
-			t.Errorf("Content-Disposition = %q, want it to name archive.zip", cd)
-		}
-		got := readZip(t, resp)
-
-		contents := map[string]string{}
-		for name, data := range got {
-			contents[name[strings.LastIndex(name, "/")+1:]] = data
-		}
-		if len(got) != 2 || contents["top.txt"] != filesBody("t") || contents["bottom.txt"] != filesBody("b") {
-			t.Fatalf("zip entries = %v, want top.txt and bottom.txt", got)
-		}
-		for name := range got {
-			if strings.HasSuffix(name, "bottom.txt") && !strings.Contains(name, "deep/") {
-				t.Errorf("entry %q lost its deep/ directory", name)
-			}
-		}
-	})
-
-	t.Run("invalid selections are rejected", func(t *testing.T) {
-		t.Parallel()
-		folder := filesMustCreateFolder(t, client, h, "zip-invalid", ws)
-
-		_, err := client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{})
-		wantStatus(t, "zip with nothing selected", err, http.StatusBadRequest)
-
-		_, err = client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FileIDs: []string{one.UUID}, FolderIDs: []string{folder}})
-		wantStatus(t, "zip of a folder and a file", err, http.StatusBadRequest)
-
-		_, err = client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FolderIDs: []string{folder, ws}})
-		wantStatus(t, "zip of two folders", err, http.StatusBadRequest)
-
-		_, err = client.DownloadFilesZip(h, sdk.DownloadFilesZipRequest{FileIDs: []string{"00000000-0000-0000-0000-000000000000"}})
-		wantStatus(t, "zip of a missing file", err, http.StatusNotFound)
-	})
-
-	t.Run("a stranger cannot zip someone else's files", func(t *testing.T) {
-		t.Parallel()
-		_, _, bob, _ := sharedUsers(t)
-		_, err := client.DownloadFilesZip(bob.h, sdk.DownloadFilesZipRequest{FileIDs: []string{one.UUID}})
-		wantStatus(t, "stranger zip of a file", err, http.StatusNotFound)
-		_, err = client.DownloadFilesZip(bob.h, sdk.DownloadFilesZipRequest{FolderIDs: []string{ws}})
-		wantStatus(t, "stranger zip of a folder", err, http.StatusNotFound)
-	})
+	_, err := client.DownloadFilesZip(bob.h, sdk.DownloadFilesZipRequest{FileIDs: []string{file.UUID}})
+	wantStatus(t, "stranger zip of a file", err, http.StatusNotFound)
+	_, err = client.DownloadFilesZip(bob.h, sdk.DownloadFilesZipRequest{FolderIDs: []string{ws}})
+	wantStatus(t, "stranger zip of a folder", err, http.StatusNotFound)
 }
 
 func TestDashboardReportsLimits(t *testing.T) {

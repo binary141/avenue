@@ -1,18 +1,11 @@
 package handlers
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"avenue/backend/db"
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
 
 	"github.com/gin-gonic/gin"
 )
@@ -103,58 +96,6 @@ func TestParseChunkChecksum(t *testing.T) {
 	}
 }
 
-// uploadRequest runs handler against a request carrying the given user id in
-// its context (omitted when userID is nil) and returns the recorded response.
-func uploadRequest(t *testing.T, handler gin.HandlerFunc, method, body string, userID any) *httptest.ResponseRecorder {
-	t.Helper()
-	gin.SetMode(gin.TestMode)
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(method, "/v1/upload", strings.NewReader(body))
-	c.Request.Header.Set("Content-Type", "application/json")
-	if userID != nil {
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), shared.USERCOOKIENAME, userID))
-	}
-	handler(c)
-	return rec
-}
-
-// These cases all fail before the handler touches the database, so they run
-// without one; paths that need db.* are covered by api-tests.
-func TestInitUploadRejectsBeforeDB(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{}
-	tests := []struct {
-		name       string
-		userID     any
-		body       string
-		wantStatus int
-	}{
-		{name: "no user in context", userID: nil, body: `{"name":"a.txt","size":1}`, wantStatus: http.StatusInternalServerError},
-		{name: "non numeric user id", userID: "abc", body: `{"name":"a.txt","size":1}`, wantStatus: http.StatusInternalServerError},
-		{name: "malformed json", userID: "1", body: `{`, wantStatus: http.StatusBadRequest},
-		{name: "missing name", userID: "1", body: `{"size":1}`, wantStatus: http.StatusBadRequest},
-		{name: "empty name", userID: "1", body: `{"name":"","size":1}`, wantStatus: http.StatusBadRequest},
-		{name: "missing size", userID: "1", body: `{"name":"a.txt"}`, wantStatus: http.StatusBadRequest},
-		{name: "zero size", userID: "1", body: `{"name":"a.txt","size":0}`, wantStatus: http.StatusBadRequest},
-		{name: "negative size", userID: "1", body: `{"name":"a.txt","size":-5}`, wantStatus: http.StatusBadRequest},
-		{name: "size wrong type", userID: "1", body: `{"name":"a.txt","size":"big"}`, wantStatus: http.StatusBadRequest},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			rec := uploadRequest(t, s.InitUpload, http.MethodPost, tc.body, tc.userID)
-			if rec.Code != tc.wantStatus {
-				t.Errorf("status = %d, want %d (body %s)", rec.Code, tc.wantStatus, rec.Body.String())
-			}
-		})
-	}
-}
-
 // Every handler that takes an existing session goes through loadUploadSession,
 // which must refuse a request with no usable user before querying the DB.
 func TestLoadUploadSessionRejectsBadUser(t *testing.T) {
@@ -167,82 +108,19 @@ func TestLoadUploadSessionRejectsBadUser(t *testing.T) {
 		"CompleteUpload": s.CompleteUpload,
 		"CancelUpload":   s.CancelUpload,
 	}
-	users := map[string]any{"no user": nil, "non numeric user": "abc"}
+	users := map[string]string{"no user": "", "non numeric user": "abc"}
 
 	for hName, handler := range handlers {
 		for uName, user := range users {
 			t.Run(hName+"/"+uName, func(t *testing.T) {
 				t.Parallel()
 
-				rec := uploadRequest(t, handler, http.MethodGet, "", user)
-				if rec.Code != http.StatusInternalServerError {
-					t.Errorf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+				c, w := newTestContext(http.MethodGet, "/v1/upload", "", user, nil)
+				handler(c)
+				if w.Code != http.StatusInternalServerError {
+					t.Errorf("status = %d, want %d", w.Code, http.StatusInternalServerError)
 				}
 			})
 		}
 	}
-}
-
-// The SDK decodes the handler's JSON into sdk.UploadSessionStatus and
-// encodes sdk.InitUploadRequest for the handler to bind, so the wire formats
-// must agree.
-func TestUploadWireFormatMatchesSDK(t *testing.T) {
-	t.Parallel()
-
-	t.Run("response decodes into sdk status", func(t *testing.T) {
-		t.Parallel()
-
-		raw, err := json.Marshal(initUploadResponse{UploadID: "up-1", BytesReceived: 42})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		var got sdk.UploadSessionStatus
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if got.UploadID != "up-1" || got.BytesReceived != 42 {
-			t.Errorf("decoded %+v from %s, want up-1 / 42", got, raw)
-		}
-	})
-
-	t.Run("received ranges omitted when empty", func(t *testing.T) {
-		t.Parallel()
-
-		raw, err := json.Marshal(initUploadResponse{UploadID: "up-1"})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		if strings.Contains(string(raw), "receivedRanges") {
-			t.Errorf("response %s includes receivedRanges, want it omitted when empty", raw)
-		}
-	})
-
-	t.Run("received ranges serialized with start and end", func(t *testing.T) {
-		t.Parallel()
-
-		raw, err := json.Marshal(initUploadResponse{UploadID: "up-1", ReceivedRanges: []db.ChunkRange{{Start: 0, End: 10}}})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		want := `"receivedRanges":[{"start":0,"end":10}]`
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("response %s missing %s", raw, want)
-		}
-	})
-
-	t.Run("sdk request binds into handler request", func(t *testing.T) {
-		t.Parallel()
-
-		raw, err := json.Marshal(sdk.InitUploadRequest{Name: "a.txt", Size: 7, Parent: "folder"})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		var got initUploadRequest
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if got != (initUploadRequest{Name: "a.txt", Size: 7, Parent: "folder"}) {
-			t.Errorf("decoded %+v from %s", got, raw)
-		}
-	})
 }

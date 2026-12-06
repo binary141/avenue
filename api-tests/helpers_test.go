@@ -19,14 +19,19 @@ package apitests
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"avenue/backend/sdk"
 )
+
+// uaPassword is the password every throwaway account is registered with.
+const uaPassword = "Sup3rSecretPassw0rd!"
 
 const (
 	// authHeaderName and authScheme are how the server expects a session id to
@@ -38,6 +43,20 @@ const (
 // authHeader builds the request header that authenticates as sessionID.
 func authHeader(sessionID string) http.Header {
 	return http.Header{authHeaderName: []string{authScheme + sessionID}}
+}
+
+// waitUntil polls cond every poll until it holds, failing the test if it
+// doesn't within timeout.
+func waitUntil(t *testing.T, timeout, poll time.Duration, what string, cond func() bool) {
+	t.Helper()
+
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for %s", timeout, what)
+		}
+		time.Sleep(poll)
+	}
 }
 
 // isStatus reports whether err is an *sdk.APIError with the given status.
@@ -181,17 +200,8 @@ func loginNewUser(t *testing.T) (*sdk.Client, http.Header, string) {
 	password := getenv("AVENUE_TEST_PASSWORD", "")
 
 	if meta.RegistrationEnabled == "true" && email == "" {
-		email = uniqueName("apitest") + "@example.com"
-		password = "Sup3rSecretPassw0rd!"
-
-		if _, err := client.Register(http.Header{}, sdk.RegisterRequest{
-			Email:     email,
-			Password:  password,
-			FirstName: "API",
-			LastName:  "Test",
-		}); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
+		email = registerUser(t, client)
+		password = uaPassword
 	}
 
 	if email == "" {
@@ -210,3 +220,100 @@ func loginNewUser(t *testing.T) (*sdk.Client, http.Header, string) {
 
 	return client, h, email
 }
+
+// registerUser registers a throwaway account and returns its email.
+func registerUser(t *testing.T, client *sdk.Client) string {
+	t.Helper()
+
+	email := uniqueName("apitest") + "@example.com"
+	if _, err := client.Register(http.Header{}, sdk.RegisterRequest{
+		Email:     email,
+		Password:  uaPassword,
+		FirstName: "API",
+		LastName:  "Test",
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	return email
+}
+
+// findItem returns the item named name (of the given type) in items, or nil.
+func findItem(items []sdk.FolderItem, itemType, name string) *sdk.FolderItem {
+	for i := range items {
+		if items[i].Type == itemType && items[i].Name == name {
+			return &items[i]
+		}
+	}
+	return nil
+}
+
+func listRoot(t *testing.T, client *sdk.Client, h http.Header) []sdk.FolderItem {
+	t.Helper()
+	return listFolder(t, client, h, "").Items
+}
+
+func listFolder(t *testing.T, client *sdk.Client, h http.Header, folderID string) sdk.V1FolderContentsResponse {
+	t.Helper()
+
+	contents, err := client.ListFolderContents(h, folderID, sdk.ListOptions{Page: 1, Limit: 200})
+	if err != nil {
+		t.Fatalf("ListFolderContents(%q): %v", folderID, err)
+	}
+	return contents
+}
+
+// mustCreateFolder creates a folder named name under parent ("" for the
+// root), returns its id, and purges it when the test ends.
+func mustCreateFolder(t *testing.T, client *sdk.Client, h http.Header, name, parent string) string {
+	t.Helper()
+
+	if err := client.CreateFolder(h, name, parent); err != nil {
+		t.Fatalf("CreateFolder(%q): %v", name, err)
+	}
+	folder := findItem(listFolder(t, client, h, parent).Items, "folder", name)
+	if folder == nil {
+		t.Fatalf("created folder %q not found in %q", name, parent)
+	}
+	cleanupFolder(t, client, h, folder.UUID)
+	return folder.UUID
+}
+
+// mustUpload uploads content in a single request.
+func mustUpload(t *testing.T, client *sdk.Client, h http.Header, name, content, parent string) sdk.File {
+	t.Helper()
+
+	file, err := client.UploadFile(h, name, strings.NewReader(content), parent)
+	if err != nil {
+		t.Fatalf("UploadFile(%q): %v", name, err)
+	}
+	return file
+}
+
+// mustUploadChunked uploads content through an upload session and purges the
+// file when the test ends. Unlike mustUpload it stores small bodies verbatim
+// (see TestUploadSmallFileIsStoredVerbatim).
+func mustUploadChunked(t *testing.T, client *sdk.Client, h http.Header, name, content, parent string) sdk.File {
+	t.Helper()
+
+	file, err := client.UploadFileChunked(h, name, strings.NewReader(content), int64(len(content)), parent)
+	if err != nil {
+		t.Fatalf("UploadFileChunked(%q): %v", name, err)
+	}
+	cleanupFile(t, client, h, file.UUID)
+	return file
+}
+
+// readBody reads and closes resp's body.
+func readBody(t *testing.T, resp *http.Response) []byte {
+	t.Helper()
+
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return body
+}
+
+// ptr returns a pointer to v, for optional request fields.
+func ptr[T any](v T) *T { return &v }

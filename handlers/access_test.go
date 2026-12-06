@@ -40,7 +40,7 @@ func TestRequireRestructure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c, w := newFilesTestContext(t, http.MethodGet, "/", "", "1", nil)
+			c, w := newTestContext(http.MethodGet, "/", "", "1", nil)
 			if got := requireRestructure(c, tt.can, "file-id", "1", "file"); got != tt.wantOK {
 				t.Fatalf("requireRestructure() = %v, want %v", got, tt.wantOK)
 			}
@@ -59,7 +59,7 @@ func TestRequireRestructure(t *testing.T) {
 func TestRequireRestructurePassesIDsToCheck(t *testing.T) {
 	t.Parallel()
 
-	c, _ := newFilesTestContext(t, http.MethodGet, "/", "", "7", nil)
+	c, _ := newTestContext(http.MethodGet, "/", "", "7", nil)
 	var gotID, gotUser string
 	can := func(id, userID string) (bool, error) {
 		gotID, gotUser = id, userID

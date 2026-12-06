@@ -11,28 +11,12 @@ import (
 	"avenue/backend/sdk"
 )
 
-// linkLifetimeForExpiryTests is how long a link made to expire during a test
-// lives: long enough to be created, short enough to wait out.
-const linkLifetimeForExpiryTests = 2 * time.Second
-
-// waitUntil polls cond until it holds, failing the test if it doesn't within
-// ten seconds.
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after 10s waiting for %s", what)
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-}
-
 func TestBulkDeleteLeavesLinksOfFilesTheCallerCannotTrash(t *testing.T) {
+	t.Parallel()
 	client, a, _, c := sharedUsers(t)
 	alice, carol := a.h, c.h
 
-	file := linkFile(t, client, alice, "not carol's to delete")
+	file := mustUploadChunked(t, client, alice, uniqueName("link")+".txt", "not carol's to delete", "")
 	link, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{})
 	skipIfSharingDisabled(t, "file sharing", err)
 	if err != nil {
@@ -57,6 +41,7 @@ func TestBulkDeleteLeavesLinksOfFilesTheCallerCannotTrash(t *testing.T) {
 }
 
 func TestRevokeUnknownShareLinkIsNotFound(t *testing.T) {
+	t.Parallel()
 	client, a, _, _ := sharedUsers(t)
 
 	err := client.RevokeShareLink(a.h, "no-such-token")
@@ -69,6 +54,7 @@ func TestRevokeUnknownShareLinkIsNotFound(t *testing.T) {
 }
 
 func TestFolderLinkDoesNotServeTrashedSubfolder(t *testing.T) {
+	t.Parallel()
 	f := newFolderLinkFixture(t)
 
 	link, err := f.client.CreateFolderShareLink(f.alice, f.folderID, sdk.CreateShareLinkRequest{})
@@ -91,15 +77,16 @@ func TestFolderLinkDoesNotServeTrashedSubfolder(t *testing.T) {
 }
 
 func TestShareLinkCreateValidation(t *testing.T) {
+	t.Parallel()
 	client, a, _, _ := sharedUsers(t)
-	file := linkFile(t, client, a.h, "validation")
+	file := mustUploadChunked(t, client, a.h, uniqueName("link")+".txt", "validation", "")
 
 	past := time.Now().Add(-time.Hour)
 	_, err := client.CreateShareLink(a.h, file.UUID, sdk.CreateShareLinkRequest{ExpiresAt: &past})
 	skipIfSharingDisabled(t, "file sharing", err)
 	wantStatus(t, "link that already expired", err, http.StatusBadRequest)
 
-	folderID := linkFolder(t, client, a.h, "")
+	folderID := mustCreateFolder(t, client, a.h, uniqueName("linkdir"), "")
 	_, err = client.CreateFolderShareLink(a.h, folderID, sdk.CreateShareLinkRequest{ExpiresAt: &past})
 	skipIfSharingDisabled(t, "folder sharing", err)
 	wantStatus(t, "folder link that already expired", err, http.StatusBadRequest)
@@ -109,6 +96,7 @@ func TestShareLinkCreateValidation(t *testing.T) {
 }
 
 func TestUserShareRejectsUnknownRole(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "viewer")
 
 	_, err := f.client.CreateFolderUserShare(f.alice, f.folderID, sdk.CreateUserShareRequest{Email: f.bobMail, Role: "owner"})
@@ -119,6 +107,7 @@ func TestUserShareRejectsUnknownRole(t *testing.T) {
 }
 
 func TestFolderNamesCannotContainSlashes(t *testing.T) {
+	t.Parallel()
 	client, a, _, _ := sharedUsers(t)
 
 	for _, name := range []string{"a/b", "..", "."} {
@@ -127,8 +116,9 @@ func TestFolderNamesCannotContainSlashes(t *testing.T) {
 }
 
 func TestRenameRecomputesExtension(t *testing.T) {
+	t.Parallel()
 	client, a, _, _ := sharedUsers(t)
-	file := linkFile(t, client, a.h, "plain text")
+	file := mustUploadChunked(t, client, a.h, uniqueName("link")+".txt", "plain text", "")
 
 	newName := uniqueName("renamed") + ".md"
 	if err := client.UpdateFileName(a.h, file.UUID, newName); err != nil {
@@ -147,6 +137,7 @@ func TestRenameRecomputesExtension(t *testing.T) {
 // overlaps a range that was already accepted, and the finished file has to
 // match what the honest chunks said.
 func TestRejectedChunkDoesNotCorruptRecordedBytes(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	data := []byte("0123456789abcdefghij")
@@ -180,6 +171,7 @@ func TestRejectedChunkDoesNotCorruptRecordedBytes(t *testing.T) {
 }
 
 func TestCompleteUploadRechecksQuota(t *testing.T) {
+	t.Parallel()
 	client, h, _ := authedUser(t)
 	adminH := uaAdmin(t, client)
 
@@ -219,6 +211,7 @@ func TestCompleteUploadRechecksQuota(t *testing.T) {
 }
 
 func TestUpdateProfileTargetMustMatchPath(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	adminH := uaAdmin(t, client)
 
@@ -226,10 +219,7 @@ func TestUpdateProfileTargetMustMatchPath(t *testing.T) {
 	other := uaRegister(t, client)
 	login, h := uaLogin(t, client, email, uaPassword, false)
 	otherLogin, otherH := uaLogin(t, client, other, uaPassword, false)
-	t.Cleanup(func() {
-		_, _ = client.Logout(h)
-		_, _ = client.Logout(otherH)
-	})
+	logoutOnCleanup(t, client, h, otherH)
 
 	name := "Renamed"
 
@@ -252,6 +242,7 @@ func TestUpdateProfileTargetMustMatchPath(t *testing.T) {
 }
 
 func TestEmailsAreComparedCaseInsensitively(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 
@@ -263,5 +254,5 @@ func TestEmailsAreComparedCaseInsensitively(t *testing.T) {
 
 	// And so is signing in with it.
 	_, h := uaLogin(t, client, strings.ToUpper(email), uaPassword, false)
-	_, _ = client.Logout(h)
+	logout(t, client, h)
 }

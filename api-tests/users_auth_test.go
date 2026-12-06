@@ -76,7 +76,7 @@ func uaLogin(t *testing.T, client *sdk.Client, email, password string, mobile bo
 	if err != nil {
 		t.Fatalf("login as %s (mobile=%v): %v", email, mobile, err)
 	}
-	return resp, http.Header{"Authorization": []string{"Token " + resp.SessionID}}
+	return resp, authHeader(resp.SessionID)
 }
 
 func uaFindSession(sessions []sdk.SessionInfo, id int64) (sdk.SessionInfo, bool) {
@@ -89,6 +89,7 @@ func uaFindSession(sessions []sdk.SessionInfo, id int64) (sdk.SessionInfo, bool)
 }
 
 func TestRegisterValidation(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 
@@ -105,6 +106,7 @@ func TestRegisterValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			_, err := client.Register(http.Header{}, tt.req)
 			wantStatus(t, "Register", err, tt.status)
 		})
@@ -112,10 +114,11 @@ func TestRegisterValidation(t *testing.T) {
 }
 
 func TestRegisteredUserProfile(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 	login, h := uaLogin(t, client, email, uaPassword, false)
-	t.Cleanup(func() { _, _ = client.Logout(h) })
+	logoutOnCleanup(t, client, h)
 
 	profile, err := client.GetProfile(h)
 	if err != nil {
@@ -136,6 +139,7 @@ func TestRegisteredUserProfile(t *testing.T) {
 }
 
 func TestLoginFailures(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 
@@ -153,6 +157,7 @@ func TestLoginFailures(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			_, err := uaTryLogin(client, tt.req, tt.mobile)
 			wantStatus(t, "login", err, tt.status)
 		})
@@ -160,9 +165,10 @@ func TestLoginFailures(t *testing.T) {
 }
 
 func TestSecuredRoutesRequireSession(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 
-	bad := http.Header{"Authorization": []string{"Token not-a-real-session"}}
+	bad := authHeader("not-a-real-session")
 	tests := []struct {
 		name string
 		call func(h http.Header) error
@@ -176,15 +182,18 @@ func TestSecuredRoutesRequireSession(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name+"/no header", func(t *testing.T) {
+			t.Parallel()
 			wantStatus(t, tt.name, tt.call(http.Header{}), http.StatusUnauthorized)
 		})
 		t.Run(tt.name+"/unknown session", func(t *testing.T) {
+			t.Parallel()
 			wantStatus(t, tt.name, tt.call(bad), http.StatusUnauthorized)
 		})
 	}
 }
 
 func TestLogoutEndsSession(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 	_, h := uaLogin(t, client, email, uaPassword, false)
@@ -200,17 +209,14 @@ func TestLogoutEndsSession(t *testing.T) {
 }
 
 func TestSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 
 	_, webH := uaLogin(t, client, email, uaPassword, false)
 	_, mobileH := uaLogin(t, client, email, uaPassword, true)
 	_, web2H := uaLogin(t, client, email, uaPassword, false)
-	t.Cleanup(func() {
-		_, _ = client.Logout(webH)
-		_, _ = client.Logout(mobileH)
-		_, _ = client.Logout(web2H)
-	})
+	logoutOnCleanup(t, client, webH, mobileH, web2H)
 
 	sessions, err := client.ListSessions(webH)
 	if err != nil {
@@ -250,6 +256,8 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("mobile sessions = %d, want 1", mobileCount)
 	}
 
+	// These subtests run in order, not in parallel: each one changes the
+	// account's session list that the next one asserts on.
 	t.Run("current session cannot be revoked", func(t *testing.T) {
 		wantStatus(t, "RevokeSession(current)", client.RevokeSession(webH, current.ID), http.StatusBadRequest)
 		if _, err := client.GetProfile(webH); err != nil {
@@ -294,16 +302,14 @@ func TestSessionLifecycle(t *testing.T) {
 }
 
 func TestRevokeSessionIsScopedToOwner(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	aliceMail := uaRegister(t, client)
 	bobMail := uaRegister(t, client)
 
 	_, aliceH := uaLogin(t, client, aliceMail, uaPassword, false)
 	_, bobH := uaLogin(t, client, bobMail, uaPassword, false)
-	t.Cleanup(func() {
-		_, _ = client.Logout(aliceH)
-		_, _ = client.Logout(bobH)
-	})
+	logoutOnCleanup(t, client, aliceH, bobH)
 
 	aliceSessions, err := client.ListSessions(aliceH)
 	if err != nil || len(aliceSessions) != 1 {
@@ -336,18 +342,18 @@ func TestRevokeSessionIsScopedToOwner(t *testing.T) {
 }
 
 func TestUpdatePassword(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 
 	_, h := uaLogin(t, client, email, uaPassword, false)
 	_, otherH := uaLogin(t, client, email, uaPassword, false)
-	t.Cleanup(func() {
-		_, _ = client.Logout(h)
-		_, _ = client.Logout(otherH)
-	})
+	logoutOnCleanup(t, client, h, otherH)
 
 	const newPassword = "An0therSecretPassw0rd!"
 
+	// Sequential subtests: the last one changes the password and revokes
+	// sessions, which the earlier ones rely on being untouched.
 	t.Run("wrong current password is rejected", func(t *testing.T) {
 		_, err := client.UpdatePassword(h, "WrongPassw0rd!", newPassword)
 		wantStatus(t, "UpdatePassword", err, http.StatusUnauthorized)
@@ -372,24 +378,24 @@ func TestUpdatePassword(t *testing.T) {
 		wantStatus(t, "Login with old password", err, http.StatusUnauthorized)
 
 		_, newH := uaLogin(t, client, email, newPassword, false)
-		_, _ = client.Logout(newH)
+		logout(t, client, newH)
 	})
 }
 
 func TestUpdateProfile(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 	otherEmail := uaRegister(t, client)
 
 	login, h := uaLogin(t, client, email, uaPassword, false)
 	other, otherH := uaLogin(t, client, otherEmail, uaPassword, false)
-	t.Cleanup(func() {
-		_, _ = client.Logout(h)
-		_, _ = client.Logout(otherH)
-	})
+	logoutOnCleanup(t, client, h, otherH)
 
 	ptr := func(s string) *string { return &s }
 
+	// Sequential subtests: they build on one another's changes to the same
+	// profile (names, then email, then password).
 	t.Run("update own names", func(t *testing.T) {
 		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, FirstName: ptr("Ada"), LastName: ptr("Lovelace")})
 		if err != nil {
@@ -447,7 +453,7 @@ func TestUpdateProfile(t *testing.T) {
 
 	t.Run("non-admin cannot edit another user", func(t *testing.T) {
 		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: other.UserID, FirstName: ptr("Mallory")})
-		wantStatus(t, "UpdateProfile(other user)", err, http.StatusBadRequest)
+		wantStatus(t, "UpdateProfile(other user)", err, http.StatusForbidden)
 
 		profile, err := client.GetProfile(otherH)
 		if err != nil {
@@ -492,15 +498,17 @@ func TestUpdateProfile(t *testing.T) {
 		_, err := client.GetProfile(staleH)
 		wantStatus(t, "GetProfile on a session opened before the password change", err, http.StatusUnauthorized)
 		_, newH := uaLogin(t, client, email, newPassword, false)
-		_, _ = client.Logout(newH)
+		logout(t, client, newH)
 	})
 }
 
 func TestForgotAndResetPassword(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 
 	t.Run("forgot password never reveals whether the account exists", func(t *testing.T) {
+		t.Parallel()
 		if err := client.ForgotPassword(http.Header{}, uniqueName("ghost")+"@example.com"); err != nil {
 			t.Errorf("ForgotPassword for an unknown email: %v", err)
 		}
@@ -510,18 +518,21 @@ func TestForgotAndResetPassword(t *testing.T) {
 	})
 
 	t.Run("reset with an unknown token is rejected", func(t *testing.T) {
+		t.Parallel()
 		err := client.ResetPassword(http.Header{}, "00000000-0000-0000-0000-000000000000", "An0therSecretPassw0rd!")
 		wantStatus(t, "ResetPassword", err, http.StatusBadRequest)
 	})
 
 	t.Run("reset with a malformed token is rejected", func(t *testing.T) {
+		t.Parallel()
 		err := client.ResetPassword(http.Header{}, "not-a-uuid", "An0therSecretPassw0rd!")
 		wantStatus(t, "ResetPassword", err, http.StatusBadRequest)
 	})
 
 	t.Run("password is unchanged after a failed reset", func(t *testing.T) {
+		t.Parallel()
 		_, h := uaLogin(t, client, email, uaPassword, false)
-		_, _ = client.Logout(h)
+		logout(t, client, h)
 	})
 }
 
@@ -540,8 +551,8 @@ func uaAdmin(t *testing.T, client *sdk.Client) http.Header {
 	if err != nil {
 		t.Skipf("skipping: could not log in as admin %s (set AVENUE_TEST_ADMIN_EMAIL/AVENUE_TEST_ADMIN_PASSWORD): %v", email, err)
 	}
-	h := http.Header{"Authorization": []string{"Token " + resp.SessionID}}
-	t.Cleanup(func() { _, _ = client.Logout(h) })
+	h := authHeader(resp.SessionID)
+	logoutOnCleanup(t, client, h)
 
 	if !resp.UserData.IsAdmin {
 		t.Skipf("skipping: %s is not an admin", email)
@@ -550,10 +561,11 @@ func uaAdmin(t *testing.T, client *sdk.Client) http.Header {
 }
 
 func TestAdminOnlyRoutesRejectNonAdmins(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	email := uaRegister(t, client)
 	login, h := uaLogin(t, client, email, uaPassword, false)
-	t.Cleanup(func() { _, _ = client.Logout(h) })
+	logoutOnCleanup(t, client, h)
 
 	password := uaPassword
 	tests := []struct {
@@ -571,12 +583,14 @@ func TestAdminOnlyRoutesRejectNonAdmins(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			wantStatus(t, tt.name, tt.call(), http.StatusForbidden)
 		})
 	}
 }
 
 func TestAdminUserManagement(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	adminH := uaAdmin(t, client)
 
@@ -601,9 +615,11 @@ func TestAdminUserManagement(t *testing.T) {
 		t.Errorf("created user = %+v, want a non-admin who can log in", created)
 	}
 
+	// Sequential subtests: they act on one created account, and the quota
+	// subtest changes its password, which the login subtest relies on.
 	t.Run("created user can log in", func(t *testing.T) {
 		_, h := uaLogin(t, client, email, uaPassword, false)
-		_, _ = client.Logout(h)
+		logout(t, client, h)
 	})
 
 	t.Run("duplicate email is a conflict", func(t *testing.T) {
@@ -662,7 +678,7 @@ func TestAdminUserManagement(t *testing.T) {
 		_, err = uaTryLogin(client, sdk.LoginRequest{Email: email, Password: uaPassword}, false)
 		wantStatus(t, "Login with the old password", err, http.StatusUnauthorized)
 		_, h := uaLogin(t, client, email, newPassword, false)
-		_, _ = client.Logout(h)
+		logout(t, client, h)
 	})
 
 	t.Run("admin can promote and demote another user", func(t *testing.T) {

@@ -35,6 +35,11 @@ var (
 // corsMaxAge is how long browsers may cache a CORS preflight response.
 const corsMaxAge = 12 * time.Hour
 
+// readHeaderTimeout bounds how long a client may take to send request headers
+// (slowloris protection). Bodies are deliberately not bounded: uploads and
+// downloads can legitimately run for a long time.
+const readHeaderTimeout = 10 * time.Second
+
 // SessionRollingWindow is how long a web session (and its cookies) stays valid
 // after the most recent authenticated request.
 const SessionRollingWindow = 15 * time.Minute
@@ -64,28 +69,51 @@ func SetupServer() Server {
 	}
 
 	r := gin.New()
+	// c.ClientIP() feeds the login rate limiter and session metadata, and
+	// trusts X-Forwarded-For from any peer listed here. Trust none unless
+	// TRUSTED_PROXIES (comma separated IPs/CIDRs of the reverse proxy) says
+	// otherwise, so a client can't spoof its address.
+	if err := r.SetTrustedProxies(trustedProxies()); err != nil {
+		logger.Errorf("invalid TRUSTED_PROXIES, trusting no proxies: %v", err)
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Recovery())
 	if !prod {
 		r.Use(gin.Logger())
 	}
 
 	fs := afero.NewOsFs()
-	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR))
+	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv(shared.ENVUPLOADDIR, shared.DEFAULTUPLOADDIR))
 	return Server{
 		fs:     jailedFs,
 		router: r,
 	}
 }
 
-func (s *Server) ServeUI(uiFS embed.FS) {
+// trustedProxies parses the comma separated TRUSTED_PROXIES env var. Empty
+// means no proxy is trusted (a non-nil empty slice: nil would mean "trust
+// all" to gin).
+func trustedProxies() []string {
+	proxies := []string{}
+	for _, p := range strings.Split(shared.GetEnv("TRUSTED_PROXIES", ""), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			proxies = append(proxies, p)
+		}
+	}
+	return proxies
+}
+
+// ServeUI serves the embedded frontend, returning an error if the embedded
+// build is missing its expected directories.
+func (s *Server) ServeUI(uiFS embed.FS) error {
 	distFS, err := fs.Sub(uiFS, "dist")
 	if err != nil {
-		panic(err)
+		return fmt.Errorf("unable to open embedded dist directory: %w", err)
 	}
 
 	assetsFS, err := fs.Sub(distFS, "assets")
 	if err != nil {
-		panic(err)
+		return fmt.Errorf("unable to open embedded assets directory: %w", err)
 	}
 
 	// Serve only actual assets here
@@ -110,6 +138,7 @@ func (s *Server) ServeUI(uiFS embed.FS) {
 		}
 		c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 	})
+	return nil
 }
 
 // extractSessionToken pulls the raw session token out of an Authorization
@@ -163,7 +192,11 @@ func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	session, valid := db.IsValidSession(token)
+	session, valid, err := db.IsValidSession(token)
+	if err != nil {
+		logger.Errorf("getAuthenticatedUserID: %v", err)
+		return 0, false
+	}
 	if !valid {
 		return 0, false
 	}
@@ -176,7 +209,11 @@ func (s *Server) isAuthenticated(c *gin.Context) bool {
 	if !ok {
 		return false
 	}
-	_, valid := db.IsValidSession(token)
+	_, valid, err := db.IsValidSession(token)
+	if err != nil {
+		logger.Errorf("isAuthenticated: %v", err)
+		return false
+	}
 	return valid
 }
 
@@ -211,7 +248,11 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 		return
 	}
 
-	session, valid := db.IsValidSession(token)
+	session, valid, err := db.IsValidSession(token)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
 	if !valid {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
@@ -225,7 +266,7 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 	window := sessionWindow(session.ClientType)
 	session.ExpiresAt = time.Now().Add(window).Unix()
 
-	_, err := db.UpdateSession(session)
+	_, err = db.UpdateSession(session)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", errors.New("could not update session"))
 		return
@@ -248,7 +289,7 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 }
 
 func (s *Server) fileSharingRequired(c *gin.Context) {
-	if !shared.GetEnvBool("ENABLE_FILE_SHARING", false) {
+	if !shared.GetEnvBool(shared.ENVENABLEFILESHARING, false) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -256,7 +297,7 @@ func (s *Server) fileSharingRequired(c *gin.Context) {
 }
 
 func (s *Server) folderSharingRequired(c *gin.Context) {
-	if !shared.GetEnvBool("ENABLE_FOLDER_SHARING", false) {
+	if !shared.GetEnvBool(shared.ENVENABLEFOLDERSHARING, false) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -266,8 +307,9 @@ func (s *Server) folderSharingRequired(c *gin.Context) {
 // allowedOrigins parses the comma separated ALLOWED_ORIGINS env var, dropping
 // blank entries.
 func allowedOrigins() []string {
-	origins := []string{}
-	for _, o := range strings.Split(shared.GetEnv("ALLOWED_ORIGINS", ""), ",") {
+	raw := strings.Split(shared.GetEnv("ALLOWED_ORIGINS", ""), ",")
+	origins := make([]string, 0, len(raw))
+	for _, o := range raw {
 		if o = strings.TrimSpace(o); o != "" {
 			origins = append(origins, o)
 		}
@@ -411,10 +453,15 @@ func (s *Server) SetupRoutes() {
 }
 
 func (s *Server) Run(address string) error {
-	return s.router.Run(address)
+	srv := &http.Server{
+		Addr:              address,
+		Handler:           s.router,
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+	return srv.ListenAndServe()
 }
 
 // pingHandler is a simple handler to check if the server is running.
 func (s *Server) pingHandler(c *gin.Context) {
-	respond(c, 200, "pong", nil)
+	respond(c, http.StatusOK, "pong", nil)
 }

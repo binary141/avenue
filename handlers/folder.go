@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
@@ -176,18 +177,13 @@ func (s *Server) BulkMove(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if _, err := db.GetFolderForUser(req.Parent, userID, db.AccessEditor); err != nil {
-			respond(c, http.StatusBadRequest, "destination folder must exist", err)
+		if _, ok := requireFolderAccess(c, req.Parent, userID, db.AccessEditor); !ok {
 			return
 		}
 	}
 
 	if err := db.BulkMove(req.FileIDs, req.FolderIDs, req.Parent, userID); err != nil {
-		if errors.Is(err, db.ErrCrossOwnerMove) {
-			respond(c, http.StatusForbidden, "items can't be moved between different owners' drives", err)
-			return
-		}
-		respond(c, http.StatusInternalServerError, "could not move items", err)
+		respondMoveError(c, err, "items")
 		return
 	}
 
@@ -263,6 +259,11 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 		respond(c, http.StatusBadRequest, "", errors.New("folder name can't be empty"))
 		return
 	}
+	// Same rule CreateFolderRequest enforces with binding tags.
+	if strings.Contains(newName, "/") || newName == "." || newName == ".." {
+		respond(c, http.StatusBadRequest, "", errors.New("folder name can't contain '/' or be '.' or '..'"))
+		return
+	}
 
 	if _, ok := requireFolderAccess(c, c.Param("folderID"), userID, db.AccessEditor); !ok {
 		return
@@ -296,7 +297,8 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 // "Drive" crumb that links back to the root. The synthetic root folder row
 // itself is skipped since "Drive" already stands in for it.
 func buildBreadcrumbs(folderID string, folderParents []sdk.Folder) []sdk.Breadcrumb {
-	crumbs := []sdk.Breadcrumb{{Label: "Drive", FolderID: ""}}
+	crumbs := make([]sdk.Breadcrumb, 0, len(folderParents)+1)
+	crumbs = append(crumbs, sdk.Breadcrumb{Label: "Drive", FolderID: ""})
 
 	for i := len(folderParents) - 1; i >= 0; i-- {
 		f := folderParents[i]
@@ -326,10 +328,10 @@ func (s *Server) ListFolderContents(c *gin.Context) {
 	}
 
 	sortColumn := "name"
-	switch c.Query("sortBy") {
-	case "size":
+	switch sdk.SortBy(c.Query("sortBy")) {
+	case sdk.SortBySize:
 		sortColumn = "file_size"
-	case "date":
+	case sdk.SortByDate:
 		sortColumn = "created_at"
 	}
 

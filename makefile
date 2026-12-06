@@ -1,5 +1,3 @@
-target: up-d-build
-
 up-d:
 	docker compose up -d
 
@@ -10,7 +8,7 @@ down:
 	docker compose down
 
 run:
-	go run ./...
+	go run .
 
 lint:
 	golangci-lint run

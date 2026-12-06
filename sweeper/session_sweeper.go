@@ -3,8 +3,6 @@
 package sweeper
 
 import (
-	"time"
-
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/shared"
@@ -22,15 +20,7 @@ const (
 func StartSessionSweeper() {
 	interval := shared.GetEnvDuration(sessionSweepIntervalEnvKey, defaultSessionSweepInterval)
 
-	go func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-
-		sweepSessions()
-		for range ticker.C {
-			sweepSessions()
-		}
-	}()
+	runEvery("session sweeper", interval, sweepSessions)
 }
 
 func sweepSessions() {

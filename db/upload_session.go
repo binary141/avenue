@@ -3,7 +3,10 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
+
+	"avenue/backend/sdk"
 
 	"github.com/google/uuid"
 )
@@ -46,7 +49,7 @@ func CreateUploadSession(userID int64, name, extension, parent string, totalSize
 		RETURNING created_at, updated_at
 	`, s.ID, userID, name, extension, parent, totalSize).Scan(&s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to create upload session (userID '%d', name '%s', extension '%s', parent '%s'): %w", userID, name, extension, parent, err)
 	}
 	return &s, nil
 }
@@ -59,7 +62,7 @@ func GetUploadSession(id string, userID int64) (*UploadSession, error) {
 		FROM upload_sessions WHERE id=$1 AND user_id=$2
 	`, id, userID).Scan(&s.ID, &s.UserID, &s.Name, &s.Extension, &s.Parent, &s.TotalSize, &s.BytesReceived, &s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to get upload session (id '%s'): %w", id, err)
 	}
 	return &s, nil
 }
@@ -90,13 +93,13 @@ type ChunkRange struct {
 func RecordUploadChunk(id string, userID int64, start, end int64) (int64, error) {
 	tx, err := DB.Beginx()
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
 	defer tx.Rollback()
 
 	var exists bool
 	if err := tx.Get(&exists, `SELECT EXISTS(SELECT 1 FROM upload_sessions WHERE id=$1 AND user_id=$2 FOR UPDATE)`, id, userID); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
 	if !exists {
 		return 0, sql.ErrNoRows
@@ -110,7 +113,7 @@ func RecordUploadChunk(id string, userID int64, start, end int64) (int64, error)
 			AND NOT (start_offset=$2 AND end_offset=$3)
 		)
 	`, id, start, end); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
 	if overlaps {
 		return 0, ErrOverlappingChunk
@@ -121,18 +124,112 @@ func RecordUploadChunk(id string, userID int64, start, end int64) (int64, error)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (session_id, start_offset) DO NOTHING
 	`, id, start, end); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
 
 	var total int64
 	if err := tx.Get(&total, `SELECT COALESCE(SUM(end_offset - start_offset), 0) FROM upload_session_chunks WHERE session_id=$1`, id); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
 	if _, err := tx.Exec(`UPDATE upload_sessions SET bytes_received=$2, updated_at=now() WHERE id=$1`, id, total); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
 
 	return total, tx.Commit()
+}
+
+// ErrUploadIncomplete is returned by CompleteUploadSession when not every byte
+// of the upload has been received.
+var ErrUploadIncomplete = errors.New("upload is not complete")
+
+// ErrQuotaExceeded is returned by CompleteUploadSession when adding the file
+// would push its owner over their storage quota.
+var ErrQuotaExceeded = errors.New("storage quota exceeded")
+
+// CompleteUploadSession atomically turns a finished upload session into a
+// file: it locks the session row (so a concurrent complete can't create the
+// file twice), re-checks that every byte arrived and that file.CreatedBy's
+// quota still has room (usage may have grown since the upload began), inserts
+// the file, applies its size to the owner's usage and deletes the session.
+// Returns sql.ErrNoRows if the session is gone, ErrUploadIncomplete or
+// ErrQuotaExceeded as described.
+func CompleteUploadSession(id string, userID int64, file *sdk.File) error {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var total, received int64
+	if err := tx.QueryRow(
+		`SELECT total_size, bytes_received FROM upload_sessions WHERE id=$1 AND user_id=$2 FOR UPDATE`,
+		id, userID,
+	).Scan(&total, &received); err != nil {
+		return err
+	}
+	if received != total {
+		return ErrUploadIncomplete
+	}
+
+	var quota, used int64
+	if err := tx.QueryRow(
+		`SELECT quota, space_used FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
+		file.CreatedBy,
+	).Scan(&quota, &used); err != nil {
+		return err
+	}
+	if quota != 0 && used+file.FileSize > quota {
+		return ErrQuotaExceeded
+	}
+
+	if err := createFileTx(tx, file); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(`DELETE FROM upload_sessions WHERE id=$1 AND user_id=$2`, id, userID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// UploadChunkState says how a chunk's byte range relates to what a session
+// has already recorded.
+type UploadChunkState int
+
+const (
+	// UploadChunkNew means no recorded range touches the chunk.
+	UploadChunkNew UploadChunkState = iota
+	// UploadChunkDuplicate means exactly this range was already recorded.
+	UploadChunkDuplicate
+)
+
+// CheckUploadChunk reports whether [start, end) is new or an exact repeat of
+// a recorded range for session id, or returns ErrOverlappingChunk if it
+// partially overlaps one. It is read-only and lets UploadChunk refuse a
+// chunk before any of its bytes touch the blob; RecordUploadChunk repeats the
+// check under a row lock.
+func CheckUploadChunk(id string, userID int64, start, end int64) (UploadChunkState, error) {
+	var overlaps, duplicate bool
+	err := DB.QueryRow(`
+		SELECT
+			EXISTS(SELECT 1 FROM upload_session_chunks
+			       WHERE session_id=$1 AND start_offset < $3 AND end_offset > $2
+			       AND NOT (start_offset=$2 AND end_offset=$3)),
+			EXISTS(SELECT 1 FROM upload_session_chunks
+			       WHERE session_id=$1 AND start_offset=$2 AND end_offset=$3)
+		WHERE EXISTS(SELECT 1 FROM upload_sessions WHERE id=$1 AND user_id=$4)
+	`, id, start, end, userID).Scan(&overlaps, &duplicate)
+	if err != nil {
+		return UploadChunkNew, err
+	}
+	if overlaps {
+		return UploadChunkNew, ErrOverlappingChunk
+	}
+	if duplicate {
+		return UploadChunkDuplicate, nil
+	}
+	return UploadChunkNew, nil
 }
 
 // ListUploadSessionChunks returns every byte range accepted so far for
@@ -147,7 +244,7 @@ func ListUploadSessionChunks(id string, userID int64) ([]ChunkRange, error) {
 		ORDER BY c.start_offset
 	`, id, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list upload session chunks (id '%s'): %w", id, err)
 	}
 	defer rows.Close()
 
@@ -155,7 +252,7 @@ func ListUploadSessionChunks(id string, userID int64) ([]ChunkRange, error) {
 	for rows.Next() {
 		var r ChunkRange
 		if err := rows.Scan(&r.Start, &r.End); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list upload session chunks (id '%s'): %w", id, err)
 		}
 		ranges = append(ranges, r)
 	}
@@ -166,7 +263,10 @@ func ListUploadSessionChunks(id string, userID int64) ([]ChunkRange, error) {
 // caller's responsibility).
 func DeleteUploadSession(id string, userID int64) error {
 	_, err := DB.Exec(`DELETE FROM upload_sessions WHERE id=$1 AND user_id=$2`, id, userID)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete upload session (id '%s', userID '%d'): %w", id, userID, err)
+	}
+	return nil
 }
 
 // ListExpiredUploadSessions returns upload sessions that haven't received a
@@ -175,9 +275,10 @@ func ListExpiredUploadSessions(cutoff time.Time) ([]UploadSession, error) {
 	rows, err := DB.Query(`
 		SELECT id, user_id, name, extension, parent, total_size, bytes_received, created_at, updated_at
 		FROM upload_sessions WHERE updated_at < $1
+		ORDER BY updated_at, id
 	`, cutoff)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list expired upload sessions: %w", err)
 	}
 	defer rows.Close()
 
@@ -185,7 +286,7 @@ func ListExpiredUploadSessions(cutoff time.Time) ([]UploadSession, error) {
 	for rows.Next() {
 		var s UploadSession
 		if err := rows.Scan(&s.ID, &s.UserID, &s.Name, &s.Extension, &s.Parent, &s.TotalSize, &s.BytesReceived, &s.CreatedAt, &s.UpdatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list expired upload sessions: %w", err)
 		}
 		sessions = append(sessions, s)
 	}

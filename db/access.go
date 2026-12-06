@@ -3,6 +3,9 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+
+	"avenue/backend/sdk"
 )
 
 // Access levels, as returned by the folder_access/file_access SQL functions
@@ -20,9 +23,9 @@ func AccessRole(level int) string {
 	case AccessOwner:
 		return "owner"
 	case AccessEditor:
-		return "editor"
+		return sdk.UserShareRoleEditor
 	case AccessViewer:
-		return "viewer"
+		return sdk.UserShareRoleViewer
 	default:
 		return ""
 	}
@@ -40,7 +43,10 @@ func FolderAccess(folderUUID, userID string) (int, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return AccessNone, nil
 	}
-	return level, err
+	if err != nil {
+		return level, fmt.Errorf("unable to check folder access: %w", err)
+	}
+	return level, nil
 }
 
 // FileAccess is FolderAccess for a (non-trashed) file.
@@ -52,7 +58,10 @@ func FileAccess(fileUUID, userID string) (int, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return AccessNone, nil
 	}
-	return int(level.Int64), err
+	if err != nil {
+		return int(level.Int64), fmt.Errorf("unable to check file access: %w", err)
+	}
+	return int(level.Int64), nil
 }
 
 // FolderOwnerID returns the owner of the folder with the given uuid. Every
@@ -61,7 +70,10 @@ func FileAccess(fileUUID, userID string) (int, error) {
 func FolderOwnerID(folderUUID string) (int64, error) {
 	var owner int64
 	err := DB.QueryRow(`SELECT owner_id FROM folders WHERE uuid = $1`, folderUUID).Scan(&owner)
-	return owner, err
+	if err != nil {
+		return owner, fmt.Errorf("unable to get folder owner id: %w", err)
+	}
+	return owner, nil
 }
 
 // CanRestructureFolder reports whether userID may trash or move the folder:
@@ -76,7 +88,10 @@ func CanRestructureFolder(folderUUID, userID string) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	return ok.Bool, err
+	if err != nil {
+		return ok.Bool, fmt.Errorf("unable to check whether user can restructure folder: %w", err)
+	}
+	return ok.Bool, nil
 }
 
 // CanRestructureFile is CanRestructureFolder for a file.
@@ -88,5 +103,8 @@ func CanRestructureFile(fileUUID, userID string) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	return ok.Bool, err
+	if err != nil {
+		return ok.Bool, fmt.Errorf("unable to check whether user can restructure file: %w", err)
+	}
+	return ok.Bool, nil
 }

@@ -1,4 +1,3 @@
-BEGIN;
 
 -- ============================================================
 -- 1. folders
@@ -73,4 +72,3 @@ ALTER TABLE share_links ALTER COLUMN file_id SET NOT NULL;
 
 ALTER TABLE share_links ALTER COLUMN created_by TYPE BIGINT USING created_by::BIGINT;
 
-COMMIT;

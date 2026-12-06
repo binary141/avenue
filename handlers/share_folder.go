@@ -3,13 +3,16 @@ package handlers
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
@@ -36,6 +39,11 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 	var req sdk.CreateShareLinkRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		respond(c, http.StatusBadRequest, "", errors.New("expires_at must be in the future"))
 		return
 	}
 
@@ -118,6 +126,10 @@ func (s *Server) RevokeShareFolderLink(c *gin.Context) {
 
 	token := c.Param("token")
 	if err := db.DeleteShareFolderLink(token, userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "share link not found", nil)
+			return
+		}
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
@@ -279,7 +291,7 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 
 	for {
 		part, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -294,7 +306,7 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 			buf := make([]byte, shared.CONTENTSNIFFLEN)
 			n, err := io.ReadFull(part, buf)
 			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				respond(c, http.StatusInternalServerError, "", err)
+				respond(c, readFailureStatus(err), "", err)
 				return
 			}
 			contentType = http.DetectContentType(buf[:n])
@@ -420,7 +432,7 @@ func (s *Server) DownloadSharedFolderFile(c *gin.Context) {
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
 	c.Header("Cache-Control", "no-cache")
-	c.Header("Content-Length", fmt.Sprintf("%d", file.FileSize))
+	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
 	c.Writer.Flush()
 
 	if _, err := io.Copy(c.Writer, fileData); err != nil {
@@ -433,7 +445,7 @@ func effectiveMaxFileSize(linkMax int64) int64 {
 	if linkMax > 0 {
 		return linkMax
 	}
-	return shared.GetEnvInt64("MAX_FILE_BYTE_SIZE", shared.DEFAULTMAXFILESIZE)
+	return shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
 }
 
 // uploadLimitForLink returns the smallest of: the link's configured max (or server

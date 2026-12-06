@@ -14,10 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func validUserShareRole(role string) bool {
-	return role == "viewer" || role == "editor"
-}
-
 // CreateFileUserShare shares a file with another user. Only the file's owner
 // may share it.
 func (s *Server) CreateFileUserShare(c *gin.Context) {
@@ -44,10 +40,6 @@ func (s *Server) createUserShare(c *gin.Context, resourceType, resourceID string
 	var req sdk.CreateUserShareRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respond(c, http.StatusBadRequest, "could not marshal all data to json", err)
-		return
-	}
-	if !validUserShareRole(req.Role) {
-		respond(c, http.StatusBadRequest, `role must be "viewer" or "editor"`, nil)
 		return
 	}
 
@@ -154,10 +146,6 @@ func (s *Server) UpdateUserShare(c *gin.Context) {
 	var req sdk.UpdateUserShareRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respond(c, http.StatusBadRequest, "could not marshal all data to json", err)
-		return
-	}
-	if !validUserShareRole(req.Role) {
-		respond(c, http.StatusBadRequest, `role must be "viewer" or "editor"`, nil)
 		return
 	}
 

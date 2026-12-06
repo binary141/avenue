@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
@@ -31,6 +33,11 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 	var req sdk.CreateShareLinkRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		respond(c, http.StatusBadRequest, "", errors.New("expires_at must be in the future"))
 		return
 	}
 
@@ -138,6 +145,10 @@ func (s *Server) RevokeShareLink(c *gin.Context) {
 
 	token := c.Param("token")
 	if err := db.DeleteShareLink(token, userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "share link not found", nil)
+			return
+		}
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
@@ -181,7 +192,7 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
 	c.Header("Cache-Control", "no-cache")
-	c.Header("Content-Length", fmt.Sprintf("%d", file.FileSize))
+	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
 
 	c.Writer.Flush()
 

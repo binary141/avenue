@@ -236,6 +236,13 @@ type UploadSessionStatus struct {
 	ReceivedRanges []UploadChunkRange `json:"receivedRanges,omitempty"`
 }
 
+// Roles a file or folder can be shared with another user under. They are
+// also the values the API reports as a caller's role on a resource.
+const (
+	UserShareRoleViewer = "viewer"
+	UserShareRoleEditor = "editor"
+)
+
 // UserShare is one user-to-user grant on a file or folder: GranteeID can act
 // on the resource with the given Role ("viewer" or "editor"). ResourceType is
 // FolderItemTypeFolder or FolderItemTypeFile, and ResourceID is its UUID.

@@ -2,6 +2,7 @@ package apitests
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -69,7 +70,10 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedReady {
 		for _, u := range []testUser{sharedAlice, sharedBob, sharedCarol} {
-			_, _ = sharedClient.Logout(u.h)
+			if _, err := sharedClient.Logout(u.h); err != nil {
+				fmt.Fprintf(os.Stderr, "logout of shared test user %s: %v\n", u.email, err)
+				code = 1
+			}
 		}
 	}
 	os.Exit(code)
@@ -135,10 +139,12 @@ func newShareFixture(t *testing.T, role string) *shareFixture {
 	}
 	f.shareID = share.ID
 
+	cleanupFolder(t, client, alice, f.folderID)
+	// Registered last so it runs first: the share is dropped before the
+	// folder it points at. A test may already have revoked it (404).
 	t.Cleanup(func() {
-		_ = client.DeleteUserShare(alice, f.shareID)
-		if _, err := client.DeleteFolder(alice, f.folderID); err == nil {
-			_ = client.PurgeFolder(alice, f.folderID)
+		if err := client.DeleteUserShare(alice, f.shareID); err != nil && !isStatus(err, http.StatusNotFound) {
+			t.Errorf("DeleteUserShare %d (cleanup): %v", f.shareID, err)
 		}
 	})
 
@@ -334,10 +340,7 @@ func TestUserShareBreadcrumbsStopAtShareRoot(t *testing.T) {
 	if innerF == nil {
 		t.Fatalf("inner folder %q not found in outer folder", inner)
 	}
-	t.Cleanup(func() {
-		_, _ = client.DeleteFolder(alice, outerF.UUID)
-		_ = client.PurgeFolder(alice, outerF.UUID)
-	})
+	cleanupFolder(t, client, alice, outerF.UUID)
 
 	if _, err := client.CreateFolderUserShare(alice, innerF.UUID, sdk.CreateUserShareRequest{Email: bobMail, Role: "viewer"}); err != nil {
 		t.Fatal(err)
@@ -457,10 +460,7 @@ func TestUserShareSingleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = client.DeleteFile(alice, file.UUID)
-		_ = client.PurgeFile(alice, file.UUID)
-	})
+	cleanupFile(t, client, alice, file.UUID)
 
 	// Not visible until shared.
 	_, err = client.DownloadFile(bob, file.UUID)

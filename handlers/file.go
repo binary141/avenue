@@ -44,6 +44,17 @@ const multipartOverheadBytes = 64 << 10
 
 var errFileTooLarge = errors.New("file too large")
 
+// readFailureStatus maps a failure reading the client's request body to a
+// status: 413 when the body hit the size limit, otherwise 400 since the
+// client sent something unreadable or cut the connection.
+func readFailureStatus(err error) int {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
+}
+
 // copyAtMost copies src to dst and returns errFileTooLarge if src holds more
 // than limit bytes. A negative limit means nothing more may be written.
 func copyAtMost(dst io.Writer, src io.Reader, limit int64) (int64, error) {
@@ -117,7 +128,7 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
-	envMaxFileSize := shared.GetEnvInt64("MAX_FILE_BYTE_SIZE", shared.DEFAULTMAXFILESIZE)
+	envMaxFileSize := shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
 	var total int64
 
 	var totalUsed int64
@@ -159,11 +170,11 @@ func (s *Server) Upload(c *gin.Context) {
 
 	for {
 		part, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			respond(c, http.StatusBadRequest, "multipart read error", err)
+			respond(c, readFailureStatus(err), "multipart read error", err)
 			return
 		}
 
@@ -173,7 +184,7 @@ func (s *Server) Upload(c *gin.Context) {
 			// instead of silently truncated into a different folder UUID.
 			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes+1))
 			if err != nil {
-				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes for parent", err)
+				respond(c, readFailureStatus(err), "Unable to read multi part bytes for parent", err)
 				return
 			}
 			if len(buf) > maxParentFieldBytes {
@@ -201,7 +212,7 @@ func (s *Server) Upload(c *gin.Context) {
 			// file surfaces as io.EOF / io.ErrUnexpectedEOF with n < len(buf).
 			n, err := io.ReadFull(part, buf)
 			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes", err)
+				respond(c, readFailureStatus(err), "Unable to read multi part bytes", err)
 				return
 			}
 			contentType = http.DetectContentType(buf[:n])
@@ -229,15 +240,13 @@ func (s *Server) Upload(c *gin.Context) {
 				CreatedBy: userIDInt,
 			}
 			fileID, err = db.CreateFile(fileRecord)
-			if err == nil {
-				// CreateFile may have deduplicated the name against existing
-				// siblings; use the name it actually stored from here on.
-				filename = fileRecord.Name
-			}
 			if err != nil {
 				respond(c, http.StatusInternalServerError, "could not create file record", err)
 				return
 			}
+			// CreateFile may have deduplicated the name against existing
+			// siblings; use the name it actually stored from here on.
+			filename = fileRecord.Name
 
 			if err := shared.EnsureBlobDir(s.fs, fileID); err != nil {
 				respond(c, http.StatusInternalServerError, "could not ensure dir exists", err)
@@ -287,7 +296,7 @@ func (s *Server) Upload(c *gin.Context) {
 				}
 
 				if errors.Is(err, http.ErrBodyReadAfterClose) {
-					respond(c, http.StatusRequestEntityTooLarge, "", errors.New("file too large"))
+					respond(c, http.StatusRequestEntityTooLarge, "", errFileTooLarge)
 					return
 				}
 
@@ -330,7 +339,9 @@ func (s *Server) Upload(c *gin.Context) {
 		Parent:    parent,
 	}, userID)
 	if err != nil {
-		// what do we want to do if we cannot update the filesize?
+		if deleteErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, userID); deleteErr != nil {
+			logger.Errorf("upload rollback after file update failure: %v", deleteErr)
+		}
 		respond(c, http.StatusInternalServerError, "could not update file size", err)
 		return
 	}
@@ -339,7 +350,11 @@ func (s *Server) Upload(c *gin.Context) {
 	// applied here exactly once.
 	err = db.UpdateUsage(userIDInt, total)
 	if err != nil {
-		// todo should we rollback? Or just have a cron that'll reconcile?
+		// Usage was never applied, so removing the record and blob leaves
+		// nothing behind that quota accounting would miss.
+		if deleteErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, userID); deleteErr != nil {
+			logger.Errorf("upload rollback after usage update failure: %v", deleteErr)
+		}
 		respond(c, http.StatusInternalServerError, "could not update user quota usage", err)
 		return
 	}
@@ -415,18 +430,13 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if _, err := db.GetFolderForUser(req.Parent, userID, db.AccessEditor); err != nil {
-			respond(c, http.StatusBadRequest, "destination folder must exist", err)
+		if _, ok := requireFolderAccess(c, req.Parent, userID, db.AccessEditor); !ok {
 			return
 		}
 	}
 
 	if err := db.BulkMove([]string{fileID}, nil, req.Parent, userID); err != nil {
-		if errors.Is(err, db.ErrCrossOwnerMove) {
-			respond(c, http.StatusForbidden, "files can't be moved between different owners' drives", err)
-			return
-		}
-		respond(c, http.StatusInternalServerError, "could not move file", err)
+		respondMoveError(c, err, "file")
 		return
 	}
 
@@ -462,6 +472,7 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 	}
 
 	file.Name = newName
+	file.Extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(newName), "."))
 
 	err = db.UpdateFile(*file, userID)
 	if err != nil {
@@ -511,7 +522,7 @@ func (s *Server) GetFile(c *gin.Context) {
 
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
-	c.Header("Content-Length", fmt.Sprintf("%d", file.FileSize))
+	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
 
 	c.Writer.Flush()
 
@@ -575,7 +586,7 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 
 	entries := make([]zipEntry, 0, len(files))
 	for _, file := range files {
-		entries = append(entries, zipEntry{Name: file.Name, UUID: file.UUID, Modified: file.CreatedAt})
+		entries = append(entries, zipEntry{Name: sanitizeZipComponent(file.Name), UUID: file.UUID, Modified: file.CreatedAt})
 	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", `attachment; filename="download.zip"`)
@@ -611,7 +622,7 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 
 	zipEntries := make([]zipEntry, 0, len(entries))
 	for _, entry := range entries {
-		zipEntries = append(zipEntries, zipEntry{Name: entry.DirPath + "/" + entry.Name, UUID: entry.UUID, Modified: entry.CreatedAt})
+		zipEntries = append(zipEntries, zipEntry{Name: sanitizeZipPath(entry.DirPath) + "/" + sanitizeZipComponent(entry.Name), UUID: entry.UUID, Modified: entry.CreatedAt})
 	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", contentDispositionAttachment(folder.Name+".zip"))
@@ -629,7 +640,11 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 func (s *Server) writeZip(w io.Writer, entries []zipEntry) {
 	zw := zip.NewWriter(w)
 	defer func() {
-		_ = zw.Close()
+		// Close writes the central directory; without it the archive is
+		// unreadable, so a failure is worth a log line.
+		if err := zw.Close(); err != nil {
+			logger.Errorf("close zip archive: %v", err)
+		}
 	}()
 
 	names := make(map[string]int)
@@ -656,6 +671,27 @@ func (s *Server) writeZip(w io.Writer, entries []zipEntry) {
 		}
 		_ = fileData.Close()
 	}
+}
+
+// sanitizeZipComponent makes a single file or folder name safe to use as one
+// zip path element: separators are replaced and the "." and ".." names (which
+// would escape the extraction directory, "zip slip") are neutralized.
+func sanitizeZipComponent(name string) string {
+	name = strings.NewReplacer("/", "_", `\`, "_").Replace(name)
+	if name == "" || name == "." || name == ".." {
+		return "_"
+	}
+	return name
+}
+
+// sanitizeZipPath applies sanitizeZipComponent to every element of a
+// "/"-joined folder path.
+func sanitizeZipPath(dirPath string) string {
+	parts := strings.Split(dirPath, "/")
+	for i, part := range parts {
+		parts[i] = sanitizeZipComponent(part)
+	}
+	return strings.Join(parts, "/")
 }
 
 // uniqueZipEntryName disambiguates duplicate file names within a single zip
@@ -795,10 +831,10 @@ func (s *Server) ListTrash(c *gin.Context) {
 	}
 
 	sortColumn := "deleted_at"
-	switch c.Query("sortBy") {
-	case "name":
+	switch sdk.SortBy(c.Query("sortBy")) {
+	case sdk.SortByName:
 		sortColumn = "name"
-	case "size":
+	case sdk.SortBySize:
 		sortColumn = "file_size"
 	}
 

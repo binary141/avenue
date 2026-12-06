@@ -22,6 +22,8 @@ This is a Go-based backend application with a Vue.js frontend, using Docker for 
 - `ROOT_USER_EMAIL`, `ROOT_USER_PASSWORD` - Admin account credentials
 - `MAX_FILE_BYTE_SIZE` - Maximum upload size per file (default: 200MB)
 - `REGISTRATION_ENABLED` - Enable public self-registration (default: false)
+- `ALLOWED_ORIGINS` - Comma separated CORS origins (empty disables CORS)
+- `PUBLIC_BASE_URL` - Trusted base URL for emailed reset/invite links (falls back to the first `ALLOWED_ORIGINS` entry)
 - `ENABLE_FILE_SHARING`, `ENABLE_FOLDER_SHARING` - Enable share links for files/folders
 
 ### Frontend

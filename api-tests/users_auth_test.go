@@ -79,22 +79,6 @@ func uaLogin(t *testing.T, client *sdk.Client, email, password string, mobile bo
 	return resp, http.Header{"Authorization": []string{"Token " + resp.SessionID}}
 }
 
-// uaWithNames fills in the names (Ada Lovelace) when req leaves them unset.
-// Both must be sent: UpdateProfileRequest's names are *string fields tagged
-// `binding:"min=0,max=64"` without omitempty, so the validator rejects a nil
-// pointer and a request leaving one out gets a 400 (reported as a bug).
-func uaWithNames(req sdk.UpdateProfileRequest) sdk.UpdateProfileRequest {
-	if req.FirstName == nil {
-		req.FirstName = new(string)
-		*req.FirstName = "Ada"
-	}
-	if req.LastName == nil {
-		req.LastName = new(string)
-		*req.LastName = "Lovelace"
-	}
-	return req
-}
-
 func uaFindSession(sessions []sdk.SessionInfo, id int64) (sdk.SessionInfo, bool) {
 	for _, s := range sessions {
 		if s.ID == id {
@@ -407,7 +391,7 @@ func TestUpdateProfile(t *testing.T) {
 	ptr := func(s string) *string { return &s }
 
 	t.Run("update own names", func(t *testing.T) {
-		updated, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, FirstName: ptr("Ada"), LastName: ptr("Lovelace")}))
+		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, FirstName: ptr("Ada"), LastName: ptr("Lovelace")})
 		if err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
@@ -423,20 +407,30 @@ func TestUpdateProfile(t *testing.T) {
 		}
 	})
 
+	t.Run("partial update leaves omitted names untouched", func(t *testing.T) {
+		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, FirstName: ptr("Grace")})
+		if err != nil {
+			t.Fatalf("UpdateProfile with only a first name: %v", err)
+		}
+		if updated.FirstName != "Grace" || updated.LastName != "Lovelace" {
+			t.Errorf("names = %q %q, want Grace Lovelace", updated.FirstName, updated.LastName)
+		}
+	})
+
 	t.Run("email already used by another account", func(t *testing.T) {
-		_, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(otherEmail)}))
+		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(otherEmail)})
 		wantStatus(t, "UpdateProfile", err, http.StatusConflict)
 	})
 
 	t.Run("setting your own email to its current value is not a conflict", func(t *testing.T) {
-		if _, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(email)})); err != nil {
+		if _, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(email)}); err != nil {
 			t.Errorf("UpdateProfile: %v", err)
 		}
 	})
 
 	t.Run("change email to a free address", func(t *testing.T) {
 		newEmail := uniqueName("renamed") + "@example.com"
-		updated, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail)}))
+		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail)})
 		if err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
@@ -447,12 +441,12 @@ func TestUpdateProfile(t *testing.T) {
 	})
 
 	t.Run("invalid email", func(t *testing.T) {
-		_, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr("not-an-email")}))
+		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr("not-an-email")})
 		wantStatus(t, "UpdateProfile", err, http.StatusBadRequest)
 	})
 
 	t.Run("non-admin cannot edit another user", func(t *testing.T) {
-		_, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: other.UserID, FirstName: ptr("Mallory")}))
+		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: other.UserID, FirstName: ptr("Mallory")})
 		wantStatus(t, "UpdateProfile(other user)", err, http.StatusBadRequest)
 
 		profile, err := client.GetProfile(otherH)
@@ -466,7 +460,7 @@ func TestUpdateProfile(t *testing.T) {
 
 	t.Run("non-admin cannot grant themselves admin or quota", func(t *testing.T) {
 		isAdmin, quota := true, int64(1)
-		updated, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, IsAdmin: &isAdmin, Quota: &quota}))
+		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, IsAdmin: &isAdmin, Quota: &quota})
 		if err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
@@ -479,18 +473,24 @@ func TestUpdateProfile(t *testing.T) {
 	})
 
 	t.Run("password change requires the current password", func(t *testing.T) {
-		_, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr("An0therSecretPassw0rd!")}))
+		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr("An0therSecretPassw0rd!")})
 		wantStatus(t, "UpdateProfile without current password", err, http.StatusBadRequest)
 
-		_, err = client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr("An0therSecretPassw0rd!"), CurrentPassword: ptr("WrongPassw0rd!")}))
+		_, err = client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr("An0therSecretPassw0rd!"), CurrentPassword: ptr("WrongPassw0rd!")})
 		wantStatus(t, "UpdateProfile with wrong current password", err, http.StatusUnauthorized)
 	})
 
 	t.Run("password change with the current password works", func(t *testing.T) {
 		const newPassword = "An0therSecretPassw0rd!"
-		if _, err := client.UpdateProfile(h, uaWithNames(sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr(newPassword), CurrentPassword: ptr(uaPassword)})); err != nil {
+		_, staleH := uaLogin(t, client, email, uaPassword, false)
+		if _, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr(newPassword), CurrentPassword: ptr(uaPassword)}); err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
+		if _, err := client.GetProfile(h); err != nil {
+			t.Errorf("current session was revoked by its own password change: %v", err)
+		}
+		_, err := client.GetProfile(staleH)
+		wantStatus(t, "GetProfile on a session opened before the password change", err, http.StatusUnauthorized)
 		_, newH := uaLogin(t, client, email, newPassword, false)
 		_, _ = client.Logout(newH)
 	})
@@ -571,7 +571,7 @@ func TestAdminOnlyRoutesRejectNonAdmins(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			wantStatus(t, tt.name, tt.call(), http.StatusUnauthorized)
+			wantStatus(t, tt.name, tt.call(), http.StatusForbidden)
 		})
 	}
 }
@@ -652,7 +652,7 @@ func TestAdminUserManagement(t *testing.T) {
 		const newPassword = "An0therSecretPassw0rd!"
 		quota := int64(12345)
 		newPass := newPassword
-		updated, err := client.UpdateProfile(adminH, uaWithNames(sdk.UpdateProfileRequest{ID: created.ID, Quota: &quota, Password: &newPass}))
+		updated, err := client.UpdateProfile(adminH, sdk.UpdateProfileRequest{ID: created.ID, Quota: &quota, Password: &newPass})
 		if err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
@@ -667,11 +667,11 @@ func TestAdminUserManagement(t *testing.T) {
 
 	t.Run("admin can promote and demote another user", func(t *testing.T) {
 		yes, no := true, false
-		promoted, err := client.UpdateProfile(adminH, uaWithNames(sdk.UpdateProfileRequest{ID: created.ID, IsAdmin: &yes}))
+		promoted, err := client.UpdateProfile(adminH, sdk.UpdateProfileRequest{ID: created.ID, IsAdmin: &yes})
 		if err != nil || !promoted.IsAdmin {
 			t.Fatalf("promote: user = %+v, err = %v", promoted, err)
 		}
-		demoted, err := client.UpdateProfile(adminH, uaWithNames(sdk.UpdateProfileRequest{ID: created.ID, IsAdmin: &no}))
+		demoted, err := client.UpdateProfile(adminH, sdk.UpdateProfileRequest{ID: created.ID, IsAdmin: &no})
 		if err != nil || demoted.IsAdmin {
 			t.Fatalf("demote: user = %+v, err = %v", demoted, err)
 		}

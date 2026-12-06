@@ -26,6 +26,17 @@ func generateToken() (string, error) {
 	return string(b), nil
 }
 
+// utcOrNil converts t to UTC. The expires_at columns are TIMESTAMP without a
+// time zone, so a non-UTC offset would otherwise be dropped on insert and the
+// wall-clock time compared against UTC (a link could be born expired).
+func utcOrNil(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	utc := t.UTC()
+	return &utc
+}
+
 func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogin bool) (sdk.ShareLink, error) {
 	var link sdk.ShareLink
 
@@ -43,7 +54,7 @@ func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogi
 		SELECT ins.id, ins.token, f.uuid, ins.created_by, ins.expires_at, ins.created_at, ins.require_login
 		FROM ins
 		JOIN files f ON f.id = ins.file_id
-	`, token, fileID, createdBy, expiresAt, requireLogin).Scan(
+	`, token, fileID, createdBy, utcOrNil(expiresAt), requireLogin).Scan(
 		&link.ID, &link.Token, &link.FileID, &link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin,
 	)
 	if err != nil {

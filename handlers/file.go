@@ -36,6 +36,31 @@ type zipEntry struct {
 	Modified time.Time
 }
 
+// multipartOverheadBytes is headroom on top of the file size limit for the
+// request body's multipart framing (boundaries, part headers and the small
+// form fields). The file part itself is limited exactly by copyAtMost, so a
+// file at the advertised limit isn't rejected because of this framing.
+const multipartOverheadBytes = 64 << 10
+
+var errFileTooLarge = errors.New("file too large")
+
+// copyAtMost copies src to dst and returns errFileTooLarge if src holds more
+// than limit bytes. A negative limit means nothing more may be written.
+func copyAtMost(dst io.Writer, src io.Reader, limit int64) (int64, error) {
+	if limit < 0 {
+		return 0, errFileTooLarge
+	}
+	// One extra byte tells "exactly at the limit" apart from "over it".
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if err != nil {
+		return n, err
+	}
+	if n > limit {
+		return n, errFileTooLarge
+	}
+	return n, nil
+}
+
 // computeUploadLimit derives the max upload size a user may use for a single
 // request. A quota of 0 means unlimited, so the limit is just envMax. With a
 // non-zero quota, usage at or beyond it returns true for the second value
@@ -113,7 +138,7 @@ func (s *Server) Upload(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(
 		c.Writer,
 		c.Request.Body,
-		maxFileSize,
+		maxFileSize+multipartOverheadBytes,
 	)
 
 	mr, err := c.Request.MultipartReader()
@@ -172,8 +197,10 @@ func (s *Server) Upload(c *gin.Context) {
 
 			// Only the first part is sniffed for its content type.
 			buf := make([]byte, shared.CONTENTSNIFFLEN)
-			n, err := io.ReadAtLeast(part, buf, 1)
-			if err != nil && err != io.ErrUnexpectedEOF {
+			// ReadFull fills the buffer across short reads; an empty or short
+			// file surfaces as io.EOF / io.ErrUnexpectedEOF with n < len(buf).
+			n, err := io.ReadFull(part, buf)
+			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes", err)
 				return
 			}
@@ -232,7 +259,7 @@ func (s *Server) Upload(c *gin.Context) {
 			hasher := sha256.New()
 			mw := io.MultiWriter(dst, hasher)
 
-			r := bytes.NewReader(buf)
+			r := bytes.NewReader(buf[:n])
 			written, err := io.Copy(mw, r)
 			if err != nil {
 				if deleteErr := s.abortUpload(dst, dstPath, fileID, userID); deleteErr != nil {
@@ -245,7 +272,7 @@ func (s *Server) Upload(c *gin.Context) {
 			}
 			total += written
 
-			written, err = io.Copy(mw, part)
+			written, err = copyAtMost(mw, part, maxFileSize-total)
 			if err != nil {
 				if deleteErr := s.abortUpload(dst, dstPath, fileID, userID); deleteErr != nil {
 					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
@@ -254,8 +281,8 @@ func (s *Server) Upload(c *gin.Context) {
 
 				var maxErr *http.MaxBytesError
 
-				if errors.As(err, &maxErr) {
-					respond(c, http.StatusRequestEntityTooLarge, "", errors.New("file too large"))
+				if errors.As(err, &maxErr) || errors.Is(err, errFileTooLarge) {
+					respond(c, http.StatusRequestEntityTooLarge, "", errFileTooLarge)
 					return
 				}
 
@@ -643,6 +670,11 @@ func uniqueZipEntryName(seen map[string]int, name string) string {
 
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)
+	// A dotfile like ".env" is all extension to filepath.Ext; keep it whole
+	// rather than producing " (1).env".
+	if base == "" {
+		base, ext = name, ""
+	}
 	return fmt.Sprintf("%s (%d)%s", base, count, ext)
 }
 

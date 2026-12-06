@@ -28,7 +28,8 @@ All variables are optional; defaults are shown below.
 | --- | --- | --- |
 | `APP_ENV` | `production` | Set to anything else (e.g. `dev`) to enable gin's debug logger and non-secure cookies. Only `production` marks session cookies `Secure` and puts gin in release mode. |
 | `LOG_LEVEL` | `debug` | One of `debug`, `info`, `warn`, `error`. |
-| `ALLOW_ORIGIN` | `http://localhost:5173` | Extra CORS origin allowed in addition to `http://localhost:8080` and `http://localhost:8081`. |
+| `ALLOWED_ORIGINS` | *(none)* | Comma separated CORS origins. When empty, CORS is disabled (fine when the UI is served by the API itself). The first entry is also the fallback base URL for emailed links. |
+| `PUBLIC_BASE_URL` | first `ALLOWED_ORIGINS` entry | Trusted base URL used in password-reset and invite emails (e.g. `https://files.example.com`). Never taken from the request's Host header. If neither is set, no email links are sent. |
 | `COOKIE_DOMAIN` | *(empty)* | `Domain` attribute for the session cookies. Leave unset to scope the cookie to whatever host serves the response. |
 | `UPLOAD_DIR` | `./avenuectl/temp/` | Root directory (jailed) that uploaded file blobs are stored under. |
 

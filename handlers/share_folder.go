@@ -263,7 +263,7 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		targetFolderUUID = requested
 	}
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFileSize)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFileSize+multipartOverheadBytes)
 
 	mr, err := c.Request.MultipartReader()
 	if err != nil {
@@ -292,8 +292,8 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
 			buf := make([]byte, shared.CONTENTSNIFFLEN)
-			n, err := io.ReadAtLeast(part, buf, 1)
-			if err != nil && err != io.ErrUnexpectedEOF {
+			n, err := io.ReadFull(part, buf)
+			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 				respond(c, http.StatusInternalServerError, "", err)
 				return
 			}
@@ -335,12 +335,13 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 			}
 			total += written
 
-			written, err = io.Copy(mw, part)
+			written, err = copyAtMost(mw, part, maxFileSize-total)
 			_ = dst.Close()
 			if err != nil {
+				_ = s.fs.Remove(shared.BlobPath(fileID))
 				_ = db.DeleteFile(fileID, creatorIDStr)
 				var maxErr *http.MaxBytesError
-				if errors.As(err, &maxErr) || errors.Is(err, http.ErrBodyReadAfterClose) {
+				if errors.As(err, &maxErr) || errors.Is(err, errFileTooLarge) || errors.Is(err, http.ErrBodyReadAfterClose) {
 					respond(c, http.StatusRequestEntityTooLarge, "", errors.New("file too large"))
 					return
 				}

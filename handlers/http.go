@@ -263,13 +263,20 @@ func (s *Server) folderSharingRequired(c *gin.Context) {
 	c.Next()
 }
 
-func (s *Server) SetupRoutes() {
-	allowedOrigins := shared.GetEnv("ALLOWED_ORIGINS", "")
-
-	originsList := strings.Split(allowedOrigins, ",")
-	for i, o := range originsList {
-		originsList[i] = strings.TrimSpace(o)
+// allowedOrigins parses the comma separated ALLOWED_ORIGINS env var, dropping
+// blank entries.
+func allowedOrigins() []string {
+	origins := []string{}
+	for _, o := range strings.Split(shared.GetEnv("ALLOWED_ORIGINS", ""), ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
 	}
+	return origins
+}
+
+func (s *Server) SetupRoutes() {
+	originsList := allowedOrigins()
 
 	c := cors.Config{
 		AllowOrigins: originsList,
@@ -285,7 +292,14 @@ func (s *Server) SetupRoutes() {
 		MaxAge:           corsMaxAge,
 	}
 
-	s.router.Use(cors.New(c))
+	// cors.New panics on an empty origin list. With no origins configured the
+	// UI is served same-origin, so no CORS headers are needed.
+	if len(originsList) == 0 {
+		logger.Warnf("ALLOWED_ORIGINS is empty; CORS is disabled")
+	}
+	if len(originsList) > 0 {
+		s.router.Use(cors.New(c))
+	}
 
 	unsecuredRouter := s.router.Group("")
 

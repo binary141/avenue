@@ -332,3 +332,30 @@ func TestEnsureBlobDir(t *testing.T) {
 		}
 	})
 }
+
+func TestBlobPathShortIDDoesNotPanic(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		id   string
+		want string
+	}{
+		{id: "", want: "/__/__/"},
+		{id: "a", want: "/a_/__/a"},
+		{id: "abc", want: "/ab/c_/abc"},
+		{id: "abcd", want: "/ab/cd/abcd"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			t.Parallel()
+
+			if got := BlobPath(tt.id); got != tt.want {
+				t.Errorf("BlobPath(%q) = %q, want %q", tt.id, got, tt.want)
+			}
+			if err := EnsureBlobDir(afero.NewMemMapFs(), tt.id); err != nil {
+				t.Errorf("EnsureBlobDir(%q): %v", tt.id, err)
+			}
+		})
+	}
+}

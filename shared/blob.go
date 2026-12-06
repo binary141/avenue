@@ -2,6 +2,7 @@ package shared
 
 import (
 	"os"
+	"strings"
 
 	"github.com/spf13/afero"
 )
@@ -12,7 +13,19 @@ import (
 // most local filesystems, so blobs are spread across a fixed set of shard
 // directories instead of one directory per user.
 func BlobPath(uuid string) string {
-	return "/" + uuid[0:2] + "/" + uuid[2:4] + "/" + uuid
+	return blobDir(uuid) + "/" + uuid
+}
+
+// blobDir is the shard directory for uuid. IDs are server-generated UUIDs, but
+// a short one must not panic a request (slicing out of range), so it is padded
+// with '_' to fill the two shard levels.
+func blobDir(uuid string) string {
+	const shardLen = 4
+	shards := uuid
+	if len(shards) < shardLen {
+		shards += strings.Repeat("_", shardLen-len(shards))
+	}
+	return "/" + shards[0:2] + "/" + shards[2:4]
 }
 
 // CheckBlobRootWritable verifies that the blob root can be written to by
@@ -34,7 +47,7 @@ func CheckBlobRootWritable(fs afero.Fs) error {
 // EnsureBlobDir creates the shard directory that BlobPath(uuid) lives in, if
 // it doesn't already exist.
 func EnsureBlobDir(fs afero.Fs, uuid string) error {
-	dir := "/" + uuid[0:2] + "/" + uuid[2:4]
+	dir := blobDir(uuid)
 	exists, err := afero.DirExists(fs, dir)
 	if err != nil {
 		return err

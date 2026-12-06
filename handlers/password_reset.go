@@ -9,11 +9,13 @@ import (
 	"html/template"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"avenue/backend/db"
 	"avenue/backend/email"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
+	"avenue/backend/shared"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -34,15 +36,23 @@ func forgotPasswordHTML(resetURL string) string {
 	return buf.String()
 }
 
-// requestBaseURL returns the scheme and host the client used to reach this
-// server, for building links back to it. Read it before handing off to a
-// goroutine, since gin may recycle the context.
-func requestBaseURL(c *gin.Context) string {
-	scheme := "https"
-	if c.Request.TLS == nil {
-		scheme = "http"
+// errPublicBaseURLNotConfigured is returned when no trusted base URL for
+// outgoing links is available.
+var errPublicBaseURLNotConfigured = errors.New("PUBLIC_BASE_URL is not set and ALLOWED_ORIGINS has no entry to fall back to")
+
+// publicBaseURL returns the trusted origin used to build links in emails.
+// It must never come from the request: the Host header is client-controlled,
+// so using it would let an attacker get a victim's reset token sent to a
+// host they control. PUBLIC_BASE_URL wins; otherwise the first entry of
+// ALLOWED_ORIGINS (the frontend origin) is used.
+func publicBaseURL() (string, error) {
+	if base := strings.TrimRight(strings.TrimSpace(shared.GetEnv("PUBLIC_BASE_URL", "")), "/"); base != "" {
+		return base, nil
 	}
-	return scheme + "://" + c.Request.Host
+	if origins := allowedOrigins(); len(origins) > 0 {
+		return strings.TrimRight(origins[0], "/"), nil
+	}
+	return "", errPublicBaseURLNotConfigured
 }
 
 func resetPasswordURL(baseURL, token string) string {
@@ -85,7 +95,13 @@ func (s *Server) ForgotPassword(c *gin.Context) {
 		return
 	}
 
-	resetURL := resetPasswordURL(requestBaseURL(c), token)
+	baseURL, err := publicBaseURL()
+	if err != nil {
+		logger.Errorf("email(forgot password): %v", err)
+		c.Status(http.StatusNoContent)
+		return
+	}
+	resetURL := resetPasswordURL(baseURL, token)
 
 	if err := email.Send(email.Message{
 		To:      user.Email,
@@ -167,7 +183,12 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 		return
 	}
 
-	resetURL := resetPasswordURL(requestBaseURL(c), token)
+	baseURL, err := publicBaseURL()
+	if err != nil {
+		respond(c, http.StatusServiceUnavailable, "", fmt.Errorf("build reset link: %w", err))
+		return
+	}
+	resetURL := resetPasswordURL(baseURL, token)
 
 	if err := email.Send(email.Message{
 		To:      target.Email,

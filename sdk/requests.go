@@ -29,8 +29,8 @@ type UpdateProfileRequest struct {
 	IsAdmin         *bool   `json:"isAdmin,omitempty"`
 	Password        *string `json:"password,omitempty" binding:"omitempty,min=8,max=128"`
 	CurrentPassword *string `json:"currentPassword,omitempty"`
-	FirstName       *string `json:"firstName,omitempty" binding:"min=0,max=64"`
-	LastName        *string `json:"lastName,omitempty" binding:"min=0,max=64"`
+	FirstName       *string `json:"firstName,omitempty" binding:"omitempty,max=64"`
+	LastName        *string `json:"lastName,omitempty" binding:"omitempty,max=64"`
 	Quota           *int64  `json:"quota,omitempty" binding:"omitempty,min=0"`
 }
 

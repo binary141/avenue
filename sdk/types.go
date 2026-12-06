@@ -219,13 +219,21 @@ type InitUploadRequest struct {
 	Parent string `json:"parent,omitempty"`
 }
 
+// UploadChunkRange is a byte range [Start, End) of a file the server has
+// already received for an upload session.
+type UploadChunkRange struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
 // UploadSessionStatus reports how many bytes of a chunked upload session the
 // server has received so far. It's returned by InitUpload, GetUploadStatus,
-// and UploadChunk (including a 409 response, when a chunk's offset didn't
-// match — see UploadChunk).
+// and UploadChunk. ReceivedRanges lists the distinct byte ranges received,
+// so a client resuming after a failure can resend only what's missing.
 type UploadSessionStatus struct {
-	UploadID      string `json:"uploadId"`
-	BytesReceived int64  `json:"bytesReceived"`
+	UploadID       string             `json:"uploadId"`
+	BytesReceived  int64              `json:"bytesReceived"`
+	ReceivedRanges []UploadChunkRange `json:"receivedRanges,omitempty"`
 }
 
 // UserShare is one user-to-user grant on a file or folder: GranteeID can act

@@ -75,6 +75,13 @@ func (s *Server) login(c *gin.Context, clientType string) {
 		return
 	}
 
+	// Checked after the password so a disabled account can't be probed
+	// without knowing its credentials.
+	if !u.CanLogin {
+		respond(c, http.StatusForbidden, "", errors.New("this account cannot sign in"))
+		return
+	}
+
 	loginEmailLimiter.reset(emailKey)
 
 	window := sessionWindow(clientType)
@@ -271,24 +278,13 @@ func (s *Server) CreateUser(c *gin.Context) {
 	logger.Infof("new user created: id=%d email=%s", nu.ID, nu.Email)
 
 	if req.SendEmail {
-		// Capture request fields before entering the goroutine — gin may recycle the context.
-		baseURL := requestBaseURL(c)
-		go func(userID int64, userEmail, baseURL string) {
-			token, err := db.CreatePasswordResetToken(userID)
-			if err != nil {
-				logger.Errorf("email(user created): create reset token: %v", err)
-				return
-			}
-			setPasswordURL := resetPasswordURL(baseURL, token)
-			if err := email.Send(email.Message{
-				To:      userEmail,
-				Subject: "Your Avenue account has been created",
-				HTML:    userCreatedHTML(setPasswordURL),
-				Text:    "An administrator has created an Avenue account for you.\n\nClick the link below to set your password:\n\n" + setPasswordURL + "\n\nThis link expires in 1 hour.",
-			}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
-				logger.Errorf("email(user created): %v", err)
-			}
-		}(nu.ID, nu.Email, baseURL)
+		baseURL, urlErr := publicBaseURL()
+		if urlErr != nil {
+			logger.Errorf("email(user created): %v", urlErr)
+		}
+		if urlErr == nil {
+			go sendInviteEmail(nu.ID, nu.Email, baseURL)
+		}
 	}
 
 	// todo allow pagination
@@ -459,6 +455,10 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		return
 	}
 
+	if req.Password != nil {
+		s.revokeSessionsAfterPasswordChange(c, updatingUser.ID, fmt.Sprintf("%d", updatingUser.ID) == userID)
+	}
+
 	c.JSON(http.StatusOK, updatingUser)
 }
 
@@ -501,11 +501,47 @@ func (s *Server) UpdatePassword(c *gin.Context) {
 		return
 	}
 
-	if currentSessionID, err := shared.GetSessionIDFromContext(ctx); err == nil {
-		if err := db.DeleteOtherSessions(u.ID, currentSessionID); err != nil {
-			logger.Errorf("revoke other sessions after password change: %v", err)
-		}
-	}
+	s.revokeSessionsAfterPasswordChange(c, u.ID, true)
 
 	c.JSON(http.StatusOK, u)
+}
+
+// revokeSessionsAfterPasswordChange signs out sessions that were opened with
+// the old password: every other session when users change their own password,
+// all of them when an admin changes someone else's. Failures are only logged
+// because the password change itself already succeeded.
+func (s *Server) revokeSessionsAfterPasswordChange(c *gin.Context, targetID int64, isSelf bool) {
+	if !isSelf {
+		if err := db.DeleteSessionsForUser(targetID); err != nil {
+			logger.Errorf("revoke sessions after admin password change: %v", err)
+		}
+		return
+	}
+
+	currentSessionID, err := shared.GetSessionIDFromContext(c.Request.Context())
+	if err != nil {
+		return
+	}
+	if err := db.DeleteOtherSessions(targetID, currentSessionID); err != nil {
+		logger.Errorf("revoke other sessions after password change: %v", err)
+	}
+}
+
+// sendInviteEmail emails a new user a link to set their password. It runs in
+// its own goroutine, so failures are only logged.
+func sendInviteEmail(userID int64, userEmail, baseURL string) {
+	token, err := db.CreatePasswordResetToken(userID)
+	if err != nil {
+		logger.Errorf("email(user created): create reset token: %v", err)
+		return
+	}
+	setPasswordURL := resetPasswordURL(baseURL, token)
+	if err := email.Send(email.Message{
+		To:      userEmail,
+		Subject: "Your Avenue account has been created",
+		HTML:    userCreatedHTML(setPasswordURL),
+		Text:    "An administrator has created an Avenue account for you.\n\nClick the link below to set your password:\n\n" + setPasswordURL + "\n\nThis link expires in 1 hour.",
+	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
+		logger.Errorf("email(user created): %v", err)
+	}
 }

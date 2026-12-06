@@ -34,12 +34,12 @@ func (c *Client) GetUploadStatus(h http.Header, uploadID string) (UploadSessionS
 }
 
 // UploadChunk sends one chunk of an upload session: the bytes [start, end)
-// out of a file totalSize bytes long. It must start exactly where the
-// server's bytes_received left off; if it doesn't (e.g. a retried chunk
-// already landed), the server responds 409 with its real offset instead of
-// an error, so the returned status is always populated — check
-// out.BytesReceived == end to confirm the chunk was accepted, and resend
-// from out.BytesReceived otherwise.
+// out of a file totalSize bytes long. Chunks may arrive in any order and a
+// chunk that was already received is accepted again (the server answers 200
+// with its real byte count), but a chunk that partially overlaps received
+// data is rejected with 400. The returned status always carries the server's
+// current BytesReceived, so check it against what you expect and resend the
+// missing ranges (see ReceivedRanges via GetUploadStatus) otherwise.
 //
 // data must support Seek because the chunk is hashed up front (its digest is
 // sent as a request header, so it has to be known before the body starts

@@ -13,6 +13,17 @@ func sha(data string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// blobExists reports whether path exists in fs, failing the test on a
+// filesystem error rather than treating it as "absent".
+func blobExists(t *testing.T, fs afero.Fs, path string) bool {
+	t.Helper()
+	ok, err := afero.Exists(fs, path)
+	if err != nil {
+		t.Fatalf("Exists(%s): %v", path, err)
+	}
+	return ok
+}
+
 func TestMoveBlob(t *testing.T) {
 	t.Parallel()
 
@@ -37,10 +48,14 @@ func TestMoveBlob(t *testing.T) {
 		if got != sha(content) {
 			t.Errorf("checksum = %q, want %q", got, sha(content))
 		}
-		if data, _ := afero.ReadFile(fs, newPath); string(data) != content {
+		data, err := afero.ReadFile(fs, newPath)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", newPath, err)
+		}
+		if string(data) != content {
 			t.Errorf("new blob = %q, want %q", data, content)
 		}
-		if ok, _ := afero.Exists(fs, oldPath); ok {
+		if blobExists(t, fs, oldPath) {
 			t.Error("old blob should have been removed")
 		}
 	})
@@ -60,10 +75,10 @@ func TestMoveBlob(t *testing.T) {
 		if got != sha(content) {
 			t.Errorf("checksum = %q, want %q", got, sha(content))
 		}
-		if ok, _ := afero.Exists(fs, oldPath); !ok {
+		if !blobExists(t, fs, oldPath) {
 			t.Error("dry run must leave the old blob in place")
 		}
-		if ok, _ := afero.Exists(fs, newPath); ok {
+		if blobExists(t, fs, newPath) {
 			t.Error("dry run must not create the new blob")
 		}
 	})
@@ -92,7 +107,7 @@ func TestMoveBlob(t *testing.T) {
 		if _, err := moveBlob(fs, oldPath, newPath, false); err == nil {
 			t.Fatal("expected an error for a missing source blob")
 		}
-		if ok, _ := afero.Exists(fs, newPath); ok {
+		if blobExists(t, fs, newPath) {
 			t.Error("no destination should be created when the source is missing")
 		}
 	})
@@ -109,7 +124,7 @@ func TestMoveBlob(t *testing.T) {
 		if _, err := moveBlob(fs, oldPath, newPath, false); err == nil {
 			t.Fatal("expected an error on a read-only filesystem")
 		}
-		if ok, _ := afero.Exists(mem, oldPath); !ok {
+		if !blobExists(t, mem, oldPath) {
 			t.Error("source blob must survive a failed move")
 		}
 	})

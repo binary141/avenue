@@ -209,7 +209,7 @@ func TestRequestStatusHandling(t *testing.T) {
 		{name: "201 is a success", status: 201, respBody: `{"message":"made"}`, wantMessage: "made"},
 		{name: "400 decodes error body", status: 400, respBody: `{"message":"bad","error":"nope"}`, wantErrCode: 400, wantErrText: "avenue: 400: nope"},
 		{name: "401 with empty body", status: 401, wantErrCode: 401, wantErrText: "avenue: 401"},
-		{name: "500 with non-JSON body", status: 500, respBody: "<html>oops</html>", wantErrCode: 500, wantErrText: "avenue: 500"},
+		{name: "500 with non-JSON body", status: 500, respBody: "<html>oops</html>", wantErrCode: 500, wantErrText: "avenue: 500: unreadable error response body: invalid character '<' looking for beginning of value"},
 		{name: "304 is treated as an error", status: 304, wantErrCode: 304, wantErrText: "avenue: 304"},
 	}
 	for _, tt := range tests {

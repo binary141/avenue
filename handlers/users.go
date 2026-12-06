@@ -20,6 +20,20 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// errInvalidCredentials is returned by authorize for an unknown email or a
+// wrong password, which callers must not tell apart.
+var errInvalidCredentials = errors.New("invalid credentials")
+
+// dummyPasswordHash is compared against when an email is unknown, so a miss
+// costs the same bcrypt work as a hit and response time doesn't reveal which
+// emails are registered.
+const dummyPasswordHash = "$2a$10$En3Sc1SUafdCuiJkeqpQ/eFlYNEGbXCfMFZePoJzWEqEeah/INmPW" // bcrypt of a throwaway password, cost 10
+
+// profilePath is bound from the :userID route param, when the route has one.
+type profilePath struct {
+	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
+}
+
 func (s *Server) LoginMeta(c *gin.Context) {
 	// The wire format stays a "true"/"false" string for existing clients.
 	enabled := shared.GetEnvBool(shared.ENVREGISTRATIONENABLED, false)
@@ -93,27 +107,12 @@ func (s *Server) login(c *gin.Context, clientType string) {
 	})
 }
 
-// errInvalidCredentials is returned by authorize for an unknown email or a
-// wrong password, which callers must not tell apart.
-var errInvalidCredentials = errors.New("invalid credentials")
-
-// dummyPasswordHash is compared against when an email is unknown, so a miss
-// costs the same bcrypt work as a hit and response time doesn't reveal which
-// emails are registered.
-var dummyPasswordHash = func() []byte {
-	h, err := bcrypt.GenerateFromPassword([]byte("avenue-dummy-password"), bcrypt.DefaultCost)
-	if err != nil {
-		panic(fmt.Sprintf("unable to generate dummy password hash: %v", err))
-	}
-	return h
-}()
-
 // authorize checks email and password. It returns errInvalidCredentials when
 // they don't match and any other error for a database failure.
 func (s *Server) authorize(email, password string) (sdk.User, error) {
 	user, err := db.GetUserByEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(password))
 		return sdk.User{}, errInvalidCredentials
 	}
 	if err != nil {
@@ -158,11 +157,6 @@ func (s *Server) Register(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respond(c, http.StatusBadRequest, "", err)
-		return
-	}
-
-	if !shared.IsValidEmail(req.Email) {
-		respond(c, http.StatusBadRequest, "", errors.New("email is not valid"))
 		return
 	}
 
@@ -263,11 +257,6 @@ func (s *Server) CreateUser(c *gin.Context) {
 		return
 	}
 
-	if !req.SendEmail && req.Password == nil {
-		respond(c, http.StatusBadRequest, "", errors.New("password is required when not sending an invite email"))
-		return
-	}
-
 	// The users table's unique constraint is case sensitive, so this check is
 	// what keeps emails unique regardless of case.
 	isUnique, err := db.IsUniqueEmail(req.Email)
@@ -353,11 +342,6 @@ func (s *Server) GetProfile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, u)
-}
-
-// profilePath is bound from the :userID route param, when the route has one.
-type profilePath struct {
-	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
 }
 
 // UpdateProfile serves PUT /user/profile and PATCH /user/:userID. The target

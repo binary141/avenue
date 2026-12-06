@@ -8,6 +8,13 @@ import (
 	"github.com/spf13/afero"
 )
 
+const (
+	// shardLen is the number of UUID characters used for the two shard levels.
+	shardLen = 4
+	// probe is the file CheckBlobRootWritable creates and removes.
+	probe = ".avenue-write-check"
+)
+
 // BlobPath returns the on-disk path for a file blob, sharded two levels
 // deep by the first four characters of its UUID (e.g. "ab/cd/abcd1234-...").
 // Flat directories holding hundreds of thousands of files degrade badly on
@@ -21,7 +28,6 @@ func BlobPath(uuid string) string {
 // a short one must not panic a request (slicing out of range), so it is padded
 // with '_' to fill the two shard levels.
 func blobDir(uuid string) string {
-	const shardLen = 4
 	shards := uuid
 	if len(shards) < shardLen {
 		shards += strings.Repeat("_", shardLen-len(shards))
@@ -34,7 +40,6 @@ func blobDir(uuid string) string {
 // misconfigured or read-only UPLOAD_DIR fails immediately instead of on the
 // first upload.
 func CheckBlobRootWritable(fs afero.Fs) error {
-	const probe = ".avenue-write-check"
 	f, err := fs.OpenFile(probe, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("unable to create write probe '%s': %w", probe, err)

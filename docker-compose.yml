@@ -5,12 +5,11 @@ services:
       context: ./
       dockerfile: "${DOCKERFILE:-Dockerfile.local}"
       target: "${BACKEND_TARGET:-live-dev}"  # defaults to live-dev
-    # Pull/run prebuilt image if BACKEND_TARGET is 'image' or not set
+    # Tag given to the image built above (override with BACKEND_IMAGE)
     image: "${BACKEND_IMAGE:-binary141/avenue:latest}"
 
     volumes:
       - ./:/app:rw
-      # - upload-data:/avenue/uploads
       - ./uploads:/avenue/uploads
     ports:
       - "8080:8080"
@@ -57,6 +56,5 @@ services:
       - "127.0.0.1:5432:5432"
 
 volumes:
-  upload-data:
   db-data:
 

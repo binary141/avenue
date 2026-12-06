@@ -16,7 +16,7 @@ func TestUploadSessionSweeperDefaults(t *testing.T) {
 	tests := []struct {
 		name   string
 		key    string
-		def    string
+		def    time.Duration
 		envVal string
 		want   time.Duration
 	}{

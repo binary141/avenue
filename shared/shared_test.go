@@ -201,45 +201,20 @@ func TestGetEnvDuration(t *testing.T) {
 	tests := []struct {
 		name       string
 		value      string
-		defaultVal string
+		defaultVal time.Duration
 		want       time.Duration
 	}{
-		{name: "unset uses default", value: "", defaultVal: "5m", want: 5 * time.Minute},
-		{name: "valid", value: "720h", defaultVal: "5m", want: 720 * time.Hour},
-		{name: "compound", value: "1h30m", defaultVal: "5m", want: 90 * time.Minute},
-		{name: "invalid uses default", value: "soon", defaultVal: "5m", want: 5 * time.Minute},
-		{name: "missing unit uses default", value: "10", defaultVal: "2s", want: 2 * time.Second},
+		{name: "unset uses default", value: "", defaultVal: 5 * time.Minute, want: 5 * time.Minute},
+		{name: "valid", value: "720h", defaultVal: 5 * time.Minute, want: 720 * time.Hour},
+		{name: "compound", value: "1h30m", defaultVal: 5 * time.Minute, want: 90 * time.Minute},
+		{name: "invalid uses default", value: "soon", defaultVal: 5 * time.Minute, want: 5 * time.Minute},
+		{name: "missing unit uses default", value: "10", defaultVal: 2 * time.Second, want: 2 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("AVENUE_TEST_DURATION", tt.value)
 			if got := GetEnvDuration("AVENUE_TEST_DURATION", tt.defaultVal); got != tt.want {
 				t.Errorf("GetEnvDuration(%q) = %v, want %v", tt.value, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestIsValidEmail(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		email string
-		want  bool
-	}{
-		{email: "user@example.com", want: true},
-		{email: "first.last+tag@sub.example.co", want: true},
-		{email: "", want: false},
-		{email: "plain", want: false},
-		{email: "@example.com", want: false},
-		{email: "user@", want: false},
-		{email: "two words@example.com", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.email, func(t *testing.T) {
-			t.Parallel()
-			if got := IsValidEmail(tt.email); got != tt.want {
-				t.Errorf("IsValidEmail(%q) = %v, want %v", tt.email, got, tt.want)
 			}
 		})
 	}
@@ -366,6 +341,32 @@ func TestBlobPathShortIDDoesNotPanic(t *testing.T) {
 			}
 			if err := EnsureBlobDir(afero.NewMemMapFs(), tt.id); err != nil {
 				t.Errorf("EnsureBlobDir(%q): %v", tt.id, err)
+			}
+		})
+	}
+}
+
+func TestGetEnvList(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		want []string
+	}{
+		{name: "unset is empty", env: "", want: []string{}},
+		{name: "blank entries are dropped", env: " , ,", want: []string{}},
+		{name: "entries are trimmed", env: "10.0.0.1, 192.168.0.0/16", want: []string{"10.0.0.1", "192.168.0.0/16"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AVENUE_TEST_LIST", tt.env)
+			got := GetEnvList("AVENUE_TEST_LIST")
+			// gin treats a nil trusted-proxy list as "trust everything", so
+			// the result must be non-nil even when empty.
+			if got == nil {
+				t.Fatal("GetEnvList() = nil, want a non-nil slice")
+			}
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("GetEnvList() = %v, want %v", got, tt.want)
 			}
 		})
 	}

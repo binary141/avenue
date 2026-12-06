@@ -551,11 +551,6 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 		return
 	}
 
-	if len(req.FileIDs) == 0 && len(req.FolderIDs) == 0 {
-		respond(c, http.StatusBadRequest, "no file or folder ids provided", nil)
-		return
-	}
-
 	// Folder downloads walk an entire subtree, so they can't be combined
 	// with other files/folders in the same request — only one folder,
 	// downloaded on its own, is allowed.

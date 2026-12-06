@@ -3,7 +3,7 @@ package sdk
 import "time"
 
 type LoginRequest struct {
-	Email    string `json:"email" binding:"required,min=4,max=64"`
+	Email    string `json:"email" binding:"required,email,min=4,max=64"`
 	Password string `json:"password" binding:"required,min=8,max=128"`
 }
 
@@ -11,12 +11,12 @@ type RegisterRequest struct {
 	Password  string `json:"password" binding:"required,min=8,max=128"`
 	FirstName string `json:"firstName" binding:"max=64"`
 	LastName  string `json:"lastName" binding:"max=64"`
-	Email     string `json:"email" binding:"required,min=4,max=512"`
+	Email     string `json:"email" binding:"required,email,min=4,max=512"`
 }
 
 type CreateUserRequest struct {
-	Email     string  `json:"email" binding:"required,min=4,max=512"`
-	Password  *string `json:"password,omitempty" binding:"omitempty,min=8,max=128"`
+	Email     string  `json:"email" binding:"required,email,min=4,max=512"`
+	Password  *string `json:"password,omitempty" binding:"required_without=SendEmail,omitempty,min=8,max=128"`
 	FirstName string  `json:"firstName" binding:"min=1,max=64"`
 	LastName  string  `json:"lastName" binding:"min=1,max=64"`
 	IsAdmin   bool    `json:"isAdmin"`
@@ -40,7 +40,7 @@ type UpdatePasswordRequest struct {
 }
 
 type ForgotPasswordRequest struct {
-	Email string `json:"email" binding:"required"`
+	Email string `json:"email" binding:"required,email"`
 }
 
 type ResetPasswordRequest struct {
@@ -82,8 +82,8 @@ type BulkMoveRequest struct {
 // The max in each binding tag is MaxZipDownloadIDs; struct tags can't
 // reference constants, so keep them in sync.
 type DownloadFilesZipRequest struct {
-	FileIDs   []string `form:"ids" binding:"max=500,dive,uuid"`
-	FolderIDs []string `form:"folderIds" binding:"max=500,dive,uuid"`
+	FileIDs   []string `form:"ids" binding:"required_without=FolderIDs,max=500,dive,uuid"`
+	FolderIDs []string `form:"folderIds" binding:"required_without=FileIDs,max=500,dive,uuid"`
 }
 
 // MaxZipDownloadIDs caps how many files or folders one zip download may name.

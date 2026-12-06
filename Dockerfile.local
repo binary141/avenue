@@ -8,7 +8,7 @@ RUN go mod download
 
 COPY . .
 
-from builder as live-dev
+FROM builder AS live-dev
 
 RUN apk add --no-cache curl
 

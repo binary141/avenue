@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"avenue/backend/db"
@@ -20,6 +19,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// errPublicBaseURLNotConfigured is returned when no trusted base URL for
+// outgoing links is available.
+var errPublicBaseURLNotConfigured = errors.New("PUBLIC_BASE_URL is not set and ALLOWED_ORIGINS has no entry to fall back to")
 
 //go:embed templates/*.html
 var emailTemplatesFS embed.FS
@@ -37,10 +40,6 @@ func renderEmailHTML(name, link string) string {
 	return buf.String()
 }
 
-// errPublicBaseURLNotConfigured is returned when no trusted base URL for
-// outgoing links is available.
-var errPublicBaseURLNotConfigured = errors.New("PUBLIC_BASE_URL is not set and ALLOWED_ORIGINS has no entry to fall back to")
-
 // publicBaseURL returns the trusted origin used to build links in emails.
 // It must never come from the request: the Host header is client-controlled,
 // so using it would let an attacker get a victim's reset token sent to a
@@ -50,7 +49,7 @@ func publicBaseURL() (string, error) {
 	if base := strings.TrimRight(strings.TrimSpace(shared.GetEnv("PUBLIC_BASE_URL", "")), "/"); base != "" {
 		return base, nil
 	}
-	if origins := allowedOrigins(); len(origins) > 0 {
+	if origins := shared.GetEnvList(shared.ENVALLOWEDORIGINS); len(origins) > 0 {
 		return strings.TrimRight(origins[0], "/"), nil
 	}
 	return "", errPublicBaseURLNotConfigured
@@ -164,15 +163,21 @@ func (s *Server) ResetPassword(c *gin.Context) {
 }
 
 func (s *Server) AdminSendPasswordReset(c *gin.Context) {
-	targetID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("invalid user id"))
+	var path struct {
+		UserID int64 `uri:"userID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid user id: %w", err))
 		return
 	}
 
-	target, err := db.GetUserByID(targetID)
-	if err != nil {
+	target, err := db.GetUserByID(path.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
 		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get user: %w", err))
 		return
 	}
 

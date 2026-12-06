@@ -8,24 +8,20 @@ RUN go mod download
 
 COPY . .
 
-FROM builder AS image
-
 RUN CGO_ENABLED=0 GOOS=linux go build -tags prod -o /app/api ./
 
 FROM alpine:latest AS final
 
 WORKDIR /app
-COPY --from=image /app/api /app/api
+COPY --from=builder /app/api /app/api
 
 # Install su-exec for dropping privileges
 RUN apk add --no-cache su-exec
 
-# Copy the entrypoint script
+# Copy the entrypoint script, which chowns the uploads dir and drops to
+# PUID:PGID (default 1000:1000) before starting the app.
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
-
-# Create a non-root user and group
-RUN addgroup -S app && adduser -S app -G app
 
 ENTRYPOINT ["/entrypoint.sh"]
 

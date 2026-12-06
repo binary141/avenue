@@ -59,28 +59,3 @@ func TestSanitizeZipPath(t *testing.T) {
 		})
 	}
 }
-
-// Not parallel: t.Setenv mutates process environment.
-func TestTrustedProxies(t *testing.T) {
-	tests := []struct {
-		name string
-		env  string
-		want []string
-	}{
-		{name: "unset trusts nothing", env: "", want: []string{}},
-		{name: "blank entries are dropped", env: " , ,", want: []string{}},
-		{name: "entries are trimmed", env: "10.0.0.1, 192.168.0.0/16", want: []string{"10.0.0.1", "192.168.0.0/16"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("TRUSTED_PROXIES", tt.env)
-			got := trustedProxies()
-			if got == nil {
-				t.Fatal("trustedProxies() = nil, which gin treats as trust-everything")
-			}
-			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
-				t.Errorf("trustedProxies() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}

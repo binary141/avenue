@@ -17,9 +17,9 @@ import (
 
 const (
 	uploadSessionRetentionEnvKey  = "UPLOAD_SESSION_RETENTION"
-	defaultUploadSessionRetention = "48h"
+	defaultUploadSessionRetention = 48 * time.Hour
 	uploadSessionIntervalEnvKey   = "UPLOAD_SESSION_SWEEP_INTERVAL"
-	defaultUploadSessionInterval  = "1h"
+	defaultUploadSessionInterval  = time.Hour
 )
 
 // StartUploadSessionSweeper launches a background goroutine that purges

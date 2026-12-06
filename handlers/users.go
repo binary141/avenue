@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"crypto/rand"
+	"database/sql"
 	"embed"
 	"encoding/hex"
 	"errors"
@@ -38,7 +39,7 @@ func userCreatedHTML(setPasswordURL string) string {
 
 func (s *Server) LoginMeta(c *gin.Context) {
 	// The wire format stays a "true"/"false" string for existing clients.
-	enabled := shared.GetEnvBool("REGISTRATION_ENABLED", false)
+	enabled := shared.GetEnvBool(shared.ENVREGISTRATIONENABLED, false)
 	c.JSON(http.StatusOK, sdk.V1LoginMetaResponse{RegistrationEnabled: strconv.FormatBool(enabled)})
 }
 
@@ -93,7 +94,7 @@ func (s *Server) login(c *gin.Context, clientType string) {
 
 	if clientType == db.ClientTypeWeb {
 		maxAge := int(window.Seconds())
-		c.SetCookie(string(shared.USERCOOKIENAME), fmt.Sprintf("%d", u.ID), maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
+		c.SetCookie(string(shared.USERCOOKIENAME), strconv.FormatInt(u.ID, 10), maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
 		c.SetCookie(string(shared.SESSIONCOOKIENAME), session.SessionID, maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
 	}
 
@@ -141,8 +142,8 @@ func (s *Server) Logout(c *gin.Context) {
 }
 
 func (s *Server) Register(c *gin.Context) {
-	if !shared.GetEnvBool("REGISTRATION_ENABLED", false) {
-		respond(c, http.StatusBadRequest, "", errors.New("registration is not enabled"))
+	if !shared.GetEnvBool(shared.ENVREGISTRATIONENABLED, false) {
+		respond(c, http.StatusForbidden, "", errors.New("registration is not enabled"))
 		return
 	}
 
@@ -294,7 +295,7 @@ func (s *Server) CreateUser(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, us)
+	c.JSON(http.StatusCreated, us)
 }
 
 func (s *Server) GetUsers(c *gin.Context) {
@@ -317,6 +318,10 @@ func (s *Server) GetProfile(c *gin.Context) {
 	}
 
 	u, err := db.GetUserByIDStr(userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get user: %w", err))
 		return
@@ -333,7 +338,7 @@ func (s *Server) GetProfile(c *gin.Context) {
 // password's hash — that still requires bcrypt and the target's stored hash,
 // so it stays in the handler.
 func validateProfileUpdate(callerID string, callerIsAdmin bool, req sdk.UpdateProfileRequest, emailConflict bool, hasOtherAdmins bool) error {
-	targetID := fmt.Sprintf("%d", req.ID)
+	targetID := strconv.FormatInt(req.ID, 10)
 
 	if targetID != callerID && !callerIsAdmin {
 		return errors.New("only admin users can edit another user's information")
@@ -378,6 +383,10 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 	}
 
 	updatingUser, err := db.GetUserByID(req.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get target user: %w", err))
 		return
@@ -426,7 +435,7 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 	if req.Password != nil {
 		// Only require the current password when users change their own password;
 		// admins resetting another user's password don't know it and shouldn't need to.
-		if fmt.Sprintf("%d", req.ID) == userID {
+		if strconv.FormatInt(req.ID, 10) == userID {
 			if err := bcrypt.CompareHashAndPassword([]byte(updatingUser.Password), []byte(*req.CurrentPassword)); err != nil {
 				respond(c, http.StatusUnauthorized, "", errors.New("current password is incorrect"))
 				return
@@ -456,7 +465,7 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 	}
 
 	if req.Password != nil {
-		s.revokeSessionsAfterPasswordChange(c, updatingUser.ID, fmt.Sprintf("%d", updatingUser.ID) == userID)
+		s.revokeSessionsAfterPasswordChange(c, updatingUser.ID, strconv.FormatInt(updatingUser.ID, 10) == userID)
 	}
 
 	c.JSON(http.StatusOK, updatingUser)

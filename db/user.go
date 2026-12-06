@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"avenue/backend/sdk"
+	"avenue/backend/shared"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -16,13 +17,16 @@ const userColumns = `id, email, COALESCE(first_name,''), COALESCE(last_name,''),
 func scanUser(row *sql.Row) (sdk.User, error) {
 	var u sdk.User
 	err := row.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
-	return u, err
+	if err != nil {
+		return u, fmt.Errorf("unable to scan user: %w", err)
+	}
+	return u, nil
 }
 
 func GetUserByIDStr(idStr string) (sdk.User, error) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		return sdk.User{}, err
+		return sdk.User{}, fmt.Errorf("unable to get user by id str: %w", err)
 	}
 	return GetUserByID(id)
 }
@@ -47,7 +51,7 @@ func GetUsers() ([]sdk.User, error) {
 		FROM users WHERE deleted_at IS NULL ORDER BY id ASC
 	`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to get users: %w", err)
 	}
 	defer rows.Close()
 
@@ -55,7 +59,7 @@ func GetUsers() ([]sdk.User, error) {
 	for rows.Next() {
 		var u sdk.User
 		if err := rows.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to get users: %w", err)
 		}
 		users = append(users, u)
 	}
@@ -71,7 +75,10 @@ func CreateUser(email, password, firstName, lastName string, isAdmin bool) (sdk.
 	`, email, password, firstName, lastName, isAdmin).Scan(
 		&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt,
 	)
-	return u, err
+	if err != nil {
+		return u, fmt.Errorf("unable to create user: %w", err)
+	}
+	return u, nil
 }
 
 func UpdateUser(user sdk.User) (sdk.User, error) {
@@ -81,7 +88,10 @@ func UpdateUser(user sdk.User) (sdk.User, error) {
 		    email=$5, password=$6, can_login=$7, quota=$8, updated_at=now()
 		WHERE id=$1 AND deleted_at IS NULL
 	`, user.ID, user.IsAdmin, user.FirstName, user.LastName, user.Email, user.Password, user.CanLogin, user.Quota)
-	return user, err
+	if err != nil {
+		return user, fmt.Errorf("unable to update user: %w", err)
+	}
+	return user, nil
 }
 
 func HasOtherAdmins(user sdk.User) (bool, error) {
@@ -90,7 +100,10 @@ func HasOtherAdmins(user sdk.User) (bool, error) {
 		`SELECT EXISTS(SELECT 1 FROM users WHERE is_admin=true AND id <> $1 AND deleted_at IS NULL)`,
 		user.ID,
 	).Scan(&exists)
-	return exists, err
+	if err != nil {
+		return exists, fmt.Errorf("unable to check for other admins: %w", err)
+	}
+	return exists, nil
 }
 
 func IsUniqueEmail(email string) (bool, error) {
@@ -108,7 +121,10 @@ func UpdatePassword(userID int64, hashedPassword string) error {
 		`UPDATE users SET password=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`,
 		userID, hashedPassword,
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to update password (userID '%d'): %w", userID, err)
+	}
+	return nil
 }
 
 // CreatePasswordResetToken inserts a new password reset token for the user and returns the token UUID string.
@@ -118,7 +134,10 @@ func CreatePasswordResetToken(userID int64) (string, error) {
 		`INSERT INTO password_reset_tokens (user_id) VALUES ($1) RETURNING token::text`,
 		userID,
 	).Scan(&token)
-	return token, err
+	if err != nil {
+		return token, fmt.Errorf("unable to create password reset token: %w", err)
+	}
+	return token, nil
 }
 
 // ConsumePasswordResetToken validates the token, deletes it, and returns the associated user ID.
@@ -129,36 +148,45 @@ func ConsumePasswordResetToken(token string) (int64, error) {
 		`DELETE FROM password_reset_tokens WHERE token = $1 AND expires_at > now() RETURNING user_id`,
 		token,
 	).Scan(&userID)
-	return userID, err
+	if err != nil {
+		return userID, fmt.Errorf("unable to consume password reset token: %w", err)
+	}
+	return userID, nil
 }
 
 func GetUserUsage(id int64) (int64, error) {
 	var spaceUsed int64
 	err := DB.QueryRow(`SELECT space_used FROM users WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&spaceUsed)
-	return spaceUsed, err
+	if err != nil {
+		return spaceUsed, fmt.Errorf("unable to get user usage: %w", err)
+	}
+	return spaceUsed, nil
 }
 
 func UpdateUsage(userID int64, delta int64) error {
 	_, err := DB.Exec(`
 		UPDATE users SET space_used = GREATEST(0, space_used + $2), updated_at=now() WHERE id=$1
 	`, userID, delta)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to update usage (userID '%d', delta '%d'): %w", userID, delta, err)
+	}
+	return nil
 }
 
 // UpsertRootUser creates the admin account from env vars if it doesn't already exist.
 // If ROOT_USER_RESET=true is set, the root user's password is also updated on startup.
 func UpsertRootUser() error {
-	email := getenv("ROOT_USER_EMAIL", "root@gmail.com")
-	password := getenv("ROOT_USER_PASSWORD", "password")
+	email := shared.GetEnv("ROOT_USER_EMAIL", "root@gmail.com")
+	password := shared.GetEnv("ROOT_USER_PASSWORD", "password")
 
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to upsert root user: %w", err)
 	}
 
 	var count int
 	if err := DB.QueryRow(`SELECT COUNT(*) FROM users WHERE email=$1 AND deleted_at IS NULL`, email).Scan(&count); err != nil {
-		return err
+		return fmt.Errorf("unable to upsert root user: %w", err)
 	}
 
 	if count == 0 {
@@ -170,14 +198,20 @@ func UpsertRootUser() error {
 			ON CONFLICT (email) DO UPDATE
 			SET password=EXCLUDED.password, can_login=true, is_admin=true, deleted_at=NULL, updated_at=now()
 		`, email, string(hashed))
-		return err
+		if err != nil {
+			return fmt.Errorf("unable to upsert root user: %w", err)
+		}
+		return nil
 	}
 
-	if getenv("ROOT_USER_RESET", "") == "true" {
+	if shared.GetEnv("ROOT_USER_RESET", "") == "true" {
 		_, err = DB.Exec(`
 			UPDATE users SET password=$2, updated_at=now() WHERE email=$1 AND deleted_at IS NULL
 		`, email, string(hashed))
-		return err
+		if err != nil {
+			return fmt.Errorf("unable to upsert root user: %w", err)
+		}
+		return nil
 	}
 
 	return nil

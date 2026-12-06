@@ -22,15 +22,21 @@ func contentDispositionAttachment(filename string) string {
 	return mime.FormatMediaType("attachment", map[string]string{"filename": filename})
 }
 
+// respond writes a JSON MessageResponse and aborts the handler chain. For
+// 4xx the err text is returned to the client; for 5xx it is only logged,
+// since server-side errors can carry SQL, file paths or other internals.
 func respond(c *gin.Context, status int, message string, err error) {
 	r := sdk.MessageResponse{Message: message}
 
-	if err != nil {
-		r.Error = err.Error()
+	if status >= http.StatusInternalServerError {
+		logger.Errorf("HTTP %d %s %s: message '%s': %v", status, c.Request.Method, c.Request.URL.Path, message, err)
+		r.Error = http.StatusText(status)
+		c.AbortWithStatusJSON(status, r)
+		return
 	}
 
-	if status >= 500 {
-		logger.Errorf("HTTP %d: %s: %s", status, r.Message, r.Error)
+	if err != nil {
+		r.Error = err.Error()
 	}
 
 	c.AbortWithStatusJSON(status, r)

@@ -2,9 +2,9 @@ package handlers
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
@@ -181,7 +181,7 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
 	c.Header("Cache-Control", "no-cache")
-	c.Header("Content-Length", fmt.Sprintf("%d", file.FileSize))
+	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
 
 	c.Writer.Flush()
 

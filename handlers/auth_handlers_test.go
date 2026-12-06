@@ -149,14 +149,14 @@ func TestSessionHandlersRejectBeforeDB(t *testing.T) {
 	revokeOthers := func(s *Server) gin.HandlerFunc { return s.RevokeOtherSessions }
 
 	tests := []handlerCase{
-		{name: "list without a user in context", handler: list, wantStatus: http.StatusInternalServerError},
+		{name: "list without a user in context", handler: list, wantStatus: http.StatusUnauthorized},
 		{name: "list with a non numeric user id", handler: list, userID: "abc", wantStatus: http.StatusInternalServerError},
-		{name: "revoke without a user in context", handler: revoke, params: gin.Params{{Key: "sessionID", Value: "1"}}, wantStatus: http.StatusInternalServerError},
+		{name: "revoke without a user in context", handler: revoke, params: gin.Params{{Key: "sessionID", Value: "1"}}, wantStatus: http.StatusUnauthorized},
 		{name: "revoke with a non numeric user id", handler: revoke, userID: "abc", params: gin.Params{{Key: "sessionID", Value: "1"}}, wantStatus: http.StatusInternalServerError},
 		{name: "revoke with a non numeric session id", handler: revoke, userID: int64(1), params: gin.Params{{Key: "sessionID", Value: "abc"}}, wantStatus: http.StatusBadRequest},
 		{name: "revoke with an empty session id", handler: revoke, userID: int64(1), params: gin.Params{{Key: "sessionID", Value: ""}}, wantStatus: http.StatusBadRequest},
 		{name: "revoke with an overflowing session id", handler: revoke, userID: int64(1), params: gin.Params{{Key: "sessionID", Value: "99999999999999999999"}}, wantStatus: http.StatusBadRequest},
-		{name: "revoke others without a user in context", handler: revokeOthers, sessionID: "tok", wantStatus: http.StatusInternalServerError},
+		{name: "revoke others without a user in context", handler: revokeOthers, sessionID: "tok", wantStatus: http.StatusUnauthorized},
 		{name: "revoke others with a non numeric user id", handler: revokeOthers, userID: "abc", sessionID: "tok", wantStatus: http.StatusInternalServerError},
 		{name: "revoke others without a current session", handler: revokeOthers, userID: int64(1), wantStatus: http.StatusBadRequest},
 	}
@@ -269,27 +269,28 @@ func TestLoginMetaReportsRegistrationSetting(t *testing.T) {
 
 func TestRegisterRejectsBeforeDB(t *testing.T) {
 	tests := []struct {
-		name    string
-		enabled string
-		body    string
+		name       string
+		enabled    string
+		body       string
+		wantStatus int
 	}{
-		{name: "registration disabled", enabled: "false", body: `{"email":"a@example.com","password":"longenoughpw"}`},
-		{name: "registration disabled is case insensitive", enabled: "FALSE", body: `{"email":"a@example.com","password":"longenoughpw"}`},
-		{name: "registration unset defaults to disabled", enabled: "", body: `{"email":"a@example.com","password":"longenoughpw"}`},
-		{name: "malformed JSON", enabled: "true", body: `{`},
-		{name: "missing email", enabled: "true", body: `{"password":"longenoughpw"}`},
-		{name: "missing password", enabled: "true", body: `{"email":"a@example.com"}`},
-		{name: "too short password", enabled: "true", body: `{"email":"a@example.com","password":"short"}`},
-		{name: "too long first name", enabled: "true", body: fmt.Sprintf(`{"email":"a@example.com","password":"longenoughpw","firstName":%q}`, strings.Repeat("a", 65))},
-		{name: "email that is not an address", enabled: "true", body: `{"email":"not-an-email","password":"longenoughpw"}`},
+		{name: "registration disabled", enabled: "false", body: `{"email":"a@example.com","password":"longenoughpw"}`, wantStatus: http.StatusForbidden},
+		{name: "registration disabled is case insensitive", enabled: "FALSE", body: `{"email":"a@example.com","password":"longenoughpw"}`, wantStatus: http.StatusForbidden},
+		{name: "registration unset defaults to disabled", enabled: "", body: `{"email":"a@example.com","password":"longenoughpw"}`, wantStatus: http.StatusForbidden},
+		{name: "malformed JSON", enabled: "true", body: `{`, wantStatus: http.StatusBadRequest},
+		{name: "missing email", enabled: "true", body: `{"password":"longenoughpw"}`, wantStatus: http.StatusBadRequest},
+		{name: "missing password", enabled: "true", body: `{"email":"a@example.com"}`, wantStatus: http.StatusBadRequest},
+		{name: "too short password", enabled: "true", body: `{"email":"a@example.com","password":"short"}`, wantStatus: http.StatusBadRequest},
+		{name: "too long first name", enabled: "true", body: fmt.Sprintf(`{"email":"a@example.com","password":"longenoughpw","firstName":%q}`, strings.Repeat("a", 65)), wantStatus: http.StatusBadRequest},
+		{name: "email that is not an address", enabled: "true", body: `{"email":"not-an-email","password":"longenoughpw"}`, wantStatus: http.StatusBadRequest},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("REGISTRATION_ENABLED", tt.enabled)
 			w := runHandlerCase(t, handlerCase{handler: func(s *Server) gin.HandlerFunc { return s.Register }, body: tt.body})
-			if w.Code != http.StatusBadRequest {
-				t.Errorf("status = %d, want %d (body %q)", w.Code, http.StatusBadRequest, w.Body.String())
+			if w.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d (body %q)", w.Code, tt.wantStatus, w.Body.String())
 			}
 		})
 	}

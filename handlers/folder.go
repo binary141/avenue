@@ -73,7 +73,7 @@ func (s *Server) DeleteFolder(c *gin.Context) {
 	}
 
 	folderID := c.Param("folderID")
-	if _, ok := requireFolderAccess(c, folderID, userID, db.AccessEditor); !ok {
+	if !requireFolderAccess(c, folderID, userID, db.AccessEditor) {
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFolder, folderID, userID, "folder") {
@@ -177,7 +177,7 @@ func (s *Server) BulkMove(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if _, ok := requireFolderAccess(c, req.Parent, userID, db.AccessEditor); !ok {
+		if !requireFolderAccess(c, req.Parent, userID, db.AccessEditor) {
 			return
 		}
 	}
@@ -265,24 +265,17 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 		return
 	}
 
-	if _, ok := requireFolderAccess(c, c.Param("folderID"), userID, db.AccessEditor); !ok {
+	if !requireFolderAccess(c, c.Param("folderID"), userID, db.AccessEditor) {
 		return
 	}
 
-	folder, err := db.GetFolderForUser(c.Param("folderID"), userID, db.AccessEditor)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			respond(c, http.StatusNotFound, "folder not found in db", err)
-			return
-		}
-
-		respond(c, http.StatusInternalServerError, "could not get folder", err)
+	// UpdateFolder repeats the access check and reports sql.ErrNoRows for a
+	// folder that has since been trashed, so no separate fetch is needed.
+	err = db.UpdateFolder(sdk.Folder{UUID: c.Param("folderID"), Name: newName}, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "folder not found in db", err)
 		return
 	}
-
-	folder.Name = newName
-
-	err = db.UpdateFolder(*folder, userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not update folder", err)
 		return
@@ -296,7 +289,7 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 // root) into the UI's breadcrumb trail (root-first), always leading with a
 // "Drive" crumb that links back to the root. The synthetic root folder row
 // itself is skipped since "Drive" already stands in for it.
-func buildBreadcrumbs(folderID string, folderParents []sdk.Folder) []sdk.Breadcrumb {
+func buildBreadcrumbs(folderParents []sdk.Folder) []sdk.Breadcrumb {
 	crumbs := make([]sdk.Breadcrumb, 0, len(folderParents)+1)
 	crumbs = append(crumbs, sdk.Breadcrumb{Label: "Drive", FolderID: ""})
 
@@ -349,8 +342,12 @@ func (s *Server) ListFolderContents(c *gin.Context) {
 	// folder they own or that's been shared with them.
 	access := db.AccessOwner
 	if folderID != "" && folderID != shared.ROOTFOLDERID {
-		var ok bool
-		if access, ok = requireFolderAccess(c, folderID, userID, db.AccessViewer); !ok {
+		access, err = db.FolderAccess(folderID, userID)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "could not check folder access", err)
+			return
+		}
+		if !checkAccess(c, access, db.AccessViewer, "folder") {
 			return
 		}
 	}
@@ -391,7 +388,7 @@ func (s *Server) ListFolderContents(c *gin.Context) {
 	x.Limit = limit
 	x.Total = totalFolders + totalFiles
 
-	x.BreadCrumbs = buildBreadcrumbs(folderID, folderParents)
+	x.BreadCrumbs = buildBreadcrumbs(folderParents)
 
 	c.JSON(http.StatusOK, x)
 }

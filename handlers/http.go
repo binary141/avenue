@@ -82,8 +82,8 @@ func SetupServer() Server {
 		r.Use(gin.Logger())
 	}
 
-	fs := afero.NewOsFs()
-	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv(shared.ENVUPLOADDIR, shared.DEFAULTUPLOADDIR))
+	osFs := afero.NewOsFs()
+	jailedFs := afero.NewBasePathFs(osFs, shared.GetEnv(shared.ENVUPLOADDIR, shared.DEFAULTUPLOADDIR))
 	return Server{
 		fs:     jailedFs,
 		router: r,
@@ -120,12 +120,7 @@ func (s *Server) ServeUI(uiFS embed.FS) error {
 	s.router.StaticFS("/assets", http.FS(assetsFS))
 
 	s.router.GET("/favicon.ico", func(c *gin.Context) {
-		data, err := fs.ReadFile(distFS, "favicon.ico")
-		if err != nil {
-			c.String(http.StatusNotFound, "favicon not found")
-			return
-		}
-		c.Data(http.StatusOK, "image/x-icon", data)
+		c.FileFromFS("favicon.ico", http.FS(distFS))
 	})
 
 	// SPA fallback
@@ -203,42 +198,26 @@ func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
 	return session.UserId, true
 }
 
+// isAuthenticated reports whether the request carries a valid session,
+// by the same rules as getAuthenticatedUserID.
 func (s *Server) isAuthenticated(c *gin.Context) bool {
-	allowQueryToken := false
-	token, ok := requestSessionToken(c, allowQueryToken)
-	if !ok {
-		return false
+	_, ok := s.getAuthenticatedUserID(c)
+	return ok
+}
+
+// sessionCheck authenticates the request and refreshes its rolling session.
+// With allowQueryToken it also accepts the session token via a "token" query
+// param. That exists only for endpoints the UI reaches via direct browser
+// navigation (file downloads/thumbnails), which can't attach an Authorization
+// header. Query params can leak into logs, proxies, and Referer headers, so
+// it must not be used as the default for the whole secured API.
+func (s *Server) sessionCheck(allowQueryToken bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		s.checkSession(c, allowQueryToken)
 	}
-	_, valid, err := db.IsValidSession(token)
-	if err != nil {
-		logger.Errorf("isAuthenticated: %v", err)
-		return false
-	}
-	return valid
 }
 
-func (s *Server) userIDExists(userID string) bool {
-	_, err := db.GetUserByIDStr(userID)
-	return err == nil
-}
-
-func (s *Server) sessionCheck(c *gin.Context) {
-	allowQueryToken := false
-	s.sessionCheckImpl(c, allowQueryToken)
-}
-
-// sessionCheckAllowQueryToken behaves like sessionCheck but also accepts the
-// session token via a "token" query param. This exists only for endpoints the
-// UI reaches via direct browser navigation (file downloads/thumbnails), which
-// can't attach an Authorization header. Query params can leak into logs,
-// proxies, and Referer headers, so this must not be used as the default for
-// the whole secured API.
-func (s *Server) sessionCheckAllowQueryToken(c *gin.Context) {
-	allowQueryToken := true
-	s.sessionCheckImpl(c, allowQueryToken)
-}
-
-func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
+func (s *Server) checkSession(c *gin.Context, allowQueryToken bool) {
 	token, ok := requestSessionToken(c, allowQueryToken)
 	if !ok {
 		if c.GetHeader(AUTHHEADER) != "" {
@@ -258,7 +237,7 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 		return
 	}
 
-	if !s.userIDExists(fmt.Sprint(session.UserId)) {
+	if _, err := db.GetUserByID(session.UserId); err != nil {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
@@ -266,8 +245,7 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 	window := sessionWindow(session.ClientType)
 	session.ExpiresAt = time.Now().Add(window).Unix()
 
-	_, err = db.UpdateSession(session)
-	if err != nil {
+	if err = db.UpdateSession(session); err != nil {
 		respond(c, http.StatusInternalServerError, "", errors.New("could not update session"))
 		return
 	}
@@ -317,11 +295,18 @@ func allowedOrigins() []string {
 	return origins
 }
 
-func (s *Server) SetupRoutes() {
-	originsList := allowedOrigins()
+// useCORS enables CORS for the origins in ALLOWED_ORIGINS. With none
+// configured the UI is served same-origin, so no CORS headers are needed (and
+// cors.New would panic on an empty list).
+func (s *Server) useCORS() {
+	origins := allowedOrigins()
+	if len(origins) == 0 {
+		logger.Warnf("ALLOWED_ORIGINS is empty; CORS is disabled")
+		return
+	}
 
-	c := cors.Config{
-		AllowOrigins: originsList,
+	s.router.Use(cors.New(cors.Config{
+		AllowOrigins: origins,
 		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders: []string{"Origin", "Content-Type", "content-type", "Accept", "Authorization", "authorization"},
 		// The SPA now authenticates via its HttpOnly session cookie rather
@@ -332,16 +317,11 @@ func (s *Server) SetupRoutes() {
 		AllowCredentials: true,
 		ExposeHeaders:    []string{"Content-Length"},
 		MaxAge:           corsMaxAge,
-	}
+	}))
+}
 
-	// cors.New panics on an empty origin list. With no origins configured the
-	// UI is served same-origin, so no CORS headers are needed.
-	if len(originsList) == 0 {
-		logger.Warnf("ALLOWED_ORIGINS is empty; CORS is disabled")
-	}
-	if len(originsList) > 0 {
-		s.router.Use(cors.New(c))
-	}
+func (s *Server) SetupRoutes() {
+	s.useCORS()
 
 	unsecuredRouter := s.router.Group("")
 
@@ -364,7 +344,7 @@ func (s *Server) SetupRoutes() {
 	publicFolderShare.POST("/:token/upload", s.UploadToSharedFolder)
 
 	securedRouterV1 := s.router.Group("/v1")
-	securedRouterV1.Use(s.sessionCheck)
+	securedRouterV1.Use(s.sessionCheck(false))
 
 	securedRouterV1.GET("/ping", s.pingHandler)
 
@@ -411,7 +391,7 @@ func (s *Server) SetupRoutes() {
 	// links) rather than fetch(), so they can't send an Authorization header and
 	// need to accept the session token as a query param instead.
 	downloadRoutesV1 := s.router.Group("/v1")
-	downloadRoutesV1.Use(s.sessionCheckAllowQueryToken)
+	downloadRoutesV1.Use(s.sessionCheck(true))
 	downloadRoutesV1.GET("/file/:fileID", s.GetFile)
 	downloadRoutesV1.GET("/files/zip", s.DownloadFilesZip)
 
@@ -441,7 +421,7 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.POST("/logout", s.Logout)
 	securedRouterV1.GET("/user/profile", s.GetProfile)
 	securedRouterV1.GET("/users", s.adminRequired, s.GetUsers)
-	securedRouterV1.POST("/user", s.adminRequired, s.CreateUser) // todo might be able to remove this route and have the ui do some work
+	securedRouterV1.POST("/user", s.adminRequired, s.CreateUser)
 	securedRouterV1.PUT("/user/profile", s.UpdateProfile)
 	securedRouterV1.PATCH("/user/:userID", s.UpdateProfile)
 	securedRouterV1.PATCH("/user/password", s.UpdatePassword)
@@ -449,7 +429,6 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.GET("/user/sessions", s.ListSessions)
 	securedRouterV1.DELETE("/user/sessions/:sessionID", s.RevokeSession)
 	securedRouterV1.DELETE("/user/sessions", s.RevokeOtherSessions)
-
 }
 
 func (s *Server) Run(address string) error {

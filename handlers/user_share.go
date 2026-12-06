@@ -122,11 +122,9 @@ func (s *Server) listUserShares(c *gin.Context, resourceType, resourceID string)
 
 func requireResourceAccess(c *gin.Context, resourceType, resourceID, userID string, minAccess int) bool {
 	if resourceType == sdk.FolderItemTypeFolder {
-		_, ok := requireFolderAccess(c, resourceID, userID, minAccess)
-		return ok
+		return requireFolderAccess(c, resourceID, userID, minAccess)
 	}
-	_, ok := requireFileAccess(c, resourceID, userID, minAccess)
-	return ok
+	return requireFileAccess(c, resourceID, userID, minAccess)
 }
 
 // UpdateUserShare changes a grant's role. Only the shared item's owner may.

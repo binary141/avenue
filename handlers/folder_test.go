@@ -9,6 +9,8 @@ import (
 )
 
 func TestBuildBreadcrumbs(t *testing.T) {
+	t.Parallel()
+
 	root := sdk.Folder{UUID: shared.ROOTFOLDERID, Name: "root"}
 	docs := sdk.Folder{UUID: "docs-uuid", Name: "Docs"}
 	photos := sdk.Folder{UUID: "photos-uuid", Name: "Photos"}
@@ -54,10 +56,30 @@ func TestBuildBreadcrumbs(t *testing.T) {
 				{Label: "Drive", FolderID: ""},
 			},
 		},
+		{
+			name:          "no ancestors at all still yields the Drive crumb",
+			folderID:      "",
+			folderParents: nil,
+			want: []sdk.Breadcrumb{
+				{Label: "Drive", FolderID: ""},
+			},
+		},
+		{
+			name:          "chain without a root row (shared folder) is not padded",
+			folderID:      "photos-uuid",
+			folderParents: []sdk.Folder{photos, docs},
+			want: []sdk.Breadcrumb{
+				{Label: "Drive", FolderID: ""},
+				{Label: "Docs", FolderID: "docs-uuid"},
+				{Label: "Photos", FolderID: "photos-uuid"},
+			},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got := buildBreadcrumbs(tt.folderID, tt.folderParents)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("buildBreadcrumbs() = %+v, want %+v", got, tt.want)

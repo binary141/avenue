@@ -1,7 +1,10 @@
 package shared
 
 import (
+	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/afero"
 )
@@ -106,4 +109,221 @@ func TestParsePagination(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The env helper tests use t.Setenv, so they must not run in parallel.
+
+func TestGetEnv(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "unset returns default", value: "", want: "fallback"},
+		{name: "set returns value", value: "custom", want: "custom"},
+		{name: "whitespace is preserved", value: " x ", want: " x "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AVENUE_TEST_GETENV", tt.value)
+			if got := GetEnv("AVENUE_TEST_GETENV", "fallback"); got != tt.want {
+				t.Errorf("GetEnv() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetEnvBool(t *testing.T) {
+	tests := []struct {
+		name       string
+		value      string
+		defaultVal bool
+		want       bool
+	}{
+		{name: "unset uses default true", value: "", defaultVal: true, want: true},
+		{name: "unset uses default false", value: "", defaultVal: false, want: false},
+		{name: "true", value: "true", want: true},
+		{name: "TRUE", value: "TRUE", want: true},
+		{name: "1", value: "1", want: true},
+		{name: "false overrides default true", value: "false", defaultVal: true, want: false},
+		{name: "0 overrides default true", value: "0", defaultVal: true, want: false},
+		{name: "invalid falls back to default true", value: "maybe", defaultVal: true, want: true},
+		{name: "invalid falls back to default false", value: "yes", defaultVal: false, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AVENUE_TEST_BOOL", tt.value)
+			if got := GetEnvBool("AVENUE_TEST_BOOL", tt.defaultVal); got != tt.want {
+				t.Errorf("GetEnvBool(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetEnvInt64(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  int64
+	}{
+		{name: "unset uses default", value: "", want: 42},
+		{name: "valid", value: "1000", want: 1000},
+		{name: "negative", value: "-5", want: -5},
+		{name: "zero is honoured", value: "0", want: 0},
+		{name: "beyond int32", value: "9000000000", want: 9000000000},
+		{name: "non-numeric uses default", value: "abc", want: 42},
+		{name: "float uses default", value: "1.5", want: 42},
+		{name: "overflow uses default", value: "99999999999999999999", want: 42},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AVENUE_TEST_INT", tt.value)
+			if got := GetEnvInt64("AVENUE_TEST_INT", 42); got != tt.want {
+				t.Errorf("GetEnvInt64(%q) = %d, want %d", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetEnvDuration(t *testing.T) {
+	tests := []struct {
+		name       string
+		value      string
+		defaultVal string
+		want       time.Duration
+	}{
+		{name: "unset uses default", value: "", defaultVal: "5m", want: 5 * time.Minute},
+		{name: "valid", value: "720h", defaultVal: "5m", want: 720 * time.Hour},
+		{name: "compound", value: "1h30m", defaultVal: "5m", want: 90 * time.Minute},
+		{name: "invalid uses default", value: "soon", defaultVal: "5m", want: 5 * time.Minute},
+		{name: "missing unit uses default", value: "10", defaultVal: "2s", want: 2 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AVENUE_TEST_DURATION", tt.value)
+			if got := GetEnvDuration("AVENUE_TEST_DURATION", tt.defaultVal); got != tt.want {
+				t.Errorf("GetEnvDuration(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsValidEmail(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		email string
+		want  bool
+	}{
+		{email: "user@example.com", want: true},
+		{email: "first.last+tag@sub.example.co", want: true},
+		{email: "", want: false},
+		{email: "plain", want: false},
+		{email: "@example.com", want: false},
+		{email: "user@", want: false},
+		{email: "two words@example.com", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.email, func(t *testing.T) {
+			t.Parallel()
+			if got := IsValidEmail(tt.email); got != tt.want {
+				t.Errorf("IsValidEmail(%q) = %v, want %v", tt.email, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestContextGetters(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		wantUID string
+		wantSID string
+		wantErr bool
+	}{
+		{name: "empty context", ctx: context.Background(), wantErr: true},
+		{
+			name: "both values present",
+			ctx: context.WithValue(context.WithValue(context.Background(), USERCOOKIENAME, int64(7)),
+				SESSIONCOOKIENAME, "tok"),
+			wantUID: "7", wantSID: "tok",
+		},
+		{
+			name:    "plain string key does not collide with typed key",
+			ctx:     context.WithValue(context.Background(), "user_id", "7"),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			uid, uerr := GetUserIDFromContext(tt.ctx)
+			sid, serr := GetSessionIDFromContext(tt.ctx)
+			if (uerr != nil) != tt.wantErr || (serr != nil) != tt.wantErr {
+				t.Fatalf("errors = (%v, %v), wantErr %v", uerr, serr, tt.wantErr)
+			}
+			if uid != tt.wantUID || sid != tt.wantSID {
+				t.Errorf("got (%q, %q), want (%q, %q)", uid, sid, tt.wantUID, tt.wantSID)
+			}
+		})
+	}
+}
+
+func TestBlobPath(t *testing.T) {
+	t.Parallel()
+
+	const id = "abcd1234-0000-0000-0000-000000000000"
+	if got, want := BlobPath(id), "/ab/cd/"+id; got != want {
+		t.Errorf("BlobPath() = %q, want %q", got, want)
+	}
+	if got := BlobPath(ROOTFOLDERID); !strings.HasPrefix(got, "/c3/2a/") {
+		t.Errorf("BlobPath(ROOTFOLDERID) = %q, want /c3/2a/ prefix", got)
+	}
+}
+
+func TestEnsureBlobDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("creates the shard directory", func(t *testing.T) {
+		t.Parallel()
+		fs := afero.NewMemMapFs()
+		if err := EnsureBlobDir(fs, "abcd1234"); err != nil {
+			t.Fatalf("EnsureBlobDir: %v", err)
+		}
+		if ok, _ := afero.DirExists(fs, "/ab/cd"); !ok {
+			t.Error("/ab/cd was not created")
+		}
+	})
+
+	t.Run("is idempotent", func(t *testing.T) {
+		t.Parallel()
+		fs := afero.NewMemMapFs()
+		for i := 0; i < 2; i++ {
+			if err := EnsureBlobDir(fs, "abcd1234"); err != nil {
+				t.Fatalf("EnsureBlobDir call %d: %v", i, err)
+			}
+		}
+	})
+
+	t.Run("read-only filesystem errors", func(t *testing.T) {
+		t.Parallel()
+		fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
+		if err := EnsureBlobDir(fs, "abcd1234"); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+	})
+
+	t.Run("blob path lives inside the ensured directory", func(t *testing.T) {
+		t.Parallel()
+		fs := afero.NewMemMapFs()
+		const id = "abcd1234-xyz"
+		if err := EnsureBlobDir(fs, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := afero.WriteFile(fs, BlobPath(id), []byte("x"), 0600); err != nil {
+			t.Fatalf("write blob: %v", err)
+		}
+	})
 }

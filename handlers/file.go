@@ -54,7 +54,6 @@ func (s *Server) Upload(c *gin.Context) {
 
 	user, err := db.GetUserByIDStr(userID)
 	if err != nil {
-		logger.Errorf("error getting user: %s", err.Error())
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
@@ -72,7 +71,6 @@ func (s *Server) Upload(c *gin.Context) {
 	if user.Quota != 0 {
 		totalUsed, err = db.GetUserUsage(userIDInt)
 		if err != nil {
-			logger.Errorf("error getting user quota: %s", err.Error())
 			respond(c, http.StatusInternalServerError, "", err)
 			return
 		}
@@ -131,6 +129,10 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 			fileSeen = true
+			if part.FileName() == "" {
+				respond(c, http.StatusBadRequest, "file name is required", nil)
+				return
+			}
 			filename = filepath.Base(part.FileName())
 			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
@@ -244,9 +246,15 @@ func (s *Server) Upload(c *gin.Context) {
 				return
 			}
 
-			err = dst.Close()
-			if err != nil {
-				logger.Errorf("close upload dest: %v", err)
+			// Close can surface deferred write errors, so a failure here means
+			// the blob may be incomplete.
+			if err := dst.Close(); err != nil {
+				_ = s.fs.Remove(dstPath)
+				if deleteErr := db.DeleteFile(fileID, userID); deleteErr != nil {
+					logger.Errorf("delete file: %v", deleteErr)
+				}
+				respond(c, http.StatusInternalServerError, "could not write uploaded file", err)
+				return
 			}
 			total += written
 			checksum = hex.EncodeToString(hasher.Sum(nil))
@@ -279,6 +287,8 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
+	// CreateFile applied a FileSize of 0 to the usage, so the real size is
+	// applied here exactly once.
 	err = db.UpdateUsage(userIDInt, total)
 	if err != nil {
 		// todo should we rollback? Or just have a cron that'll reconcile?
@@ -459,8 +469,9 @@ func (s *Server) GetFile(c *gin.Context) {
 
 	// ----- Stream file to client -----
 	if _, err := io.Copy(c.Writer, fileData); err != nil {
+		// Headers are already sent, so the status can't change; the client
+		// sees a truncated body.
 		logger.Errorf("stream file to client: %v", err)
-		c.Status(http.StatusInternalServerError)
 		return
 	}
 }

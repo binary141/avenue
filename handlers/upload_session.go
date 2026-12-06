@@ -86,7 +86,6 @@ func (s *Server) InitUpload(c *gin.Context) {
 
 	owner, err := db.GetUserByID(ownerID)
 	if err != nil {
-		logger.Errorf("error getting user: %s", err.Error())
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
@@ -96,7 +95,6 @@ func (s *Server) InitUpload(c *gin.Context) {
 	if owner.Quota != 0 {
 		totalUsed, err = db.GetUserUsage(ownerID)
 		if err != nil {
-			logger.Errorf("error getting user quota: %s", err.Error())
 			respond(c, http.StatusInternalServerError, "", err)
 			return
 		}
@@ -359,11 +357,11 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 	}
 	// CreateFile may have deduplicated the name against existing siblings;
 	// it also doesn't take a checksum, so set the final name + checksum here.
+	fileRecord.Checksum = checksum
 	if err := db.UpdateFile(*fileRecord, userID); err != nil {
 		respond(c, http.StatusInternalServerError, "could not finalize file record", err)
 		return
 	}
-	fileRecord.Checksum = checksum
 
 	// CreateFile already applied session.TotalSize to the user's usage.
 

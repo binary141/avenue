@@ -13,6 +13,17 @@ const (
 	ClientTypeMobile = "mobile"
 )
 
+// sessionSelect is the column list and FROM/JOIN clause scanSession reads;
+// append a WHERE clause.
+const sessionSelect = `s.id, s.uuid, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
+	FROM sessions s
+	JOIN session_types st ON st.id = s.session_type_id `
+
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
 type Session struct {
 	ID         int64     `json:"id"`
 	SessionID  string    `json:"-"`
@@ -47,25 +58,24 @@ func CreateSession(userId int64, userAgent, ipAddress, clientType string, window
 	return s, err
 }
 
-func getSessionByToken(token string) (Session, error) {
+func scanSession(row rowScanner) (Session, error) {
 	var s Session
-	err := DB.QueryRow(
-		`SELECT s.id, s.uuid, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
-		FROM sessions s
-		JOIN session_types st ON st.id = s.session_type_id
-		WHERE s.uuid = $1`,
-		token,
-	).Scan(&s.ID, &s.SessionID, &s.ExpiresAt, &s.IsValid, &s.UserId, &s.CreatedAt, &s.UserAgent, &s.IPAddress, &s.ClientType)
+	err := row.Scan(&s.ID, &s.SessionID, &s.ExpiresAt, &s.IsValid, &s.UserId, &s.CreatedAt, &s.UserAgent, &s.IPAddress, &s.ClientType)
 	return s, err
+}
+
+func getSessionByToken(token string) (Session, error) {
+	return scanSession(DB.QueryRow(
+		`SELECT `+sessionSelect+` WHERE s.uuid = $1`,
+		token,
+	))
 }
 
 // ListSessionsForUser returns the user's active (valid, unexpired) sessions,
 // most recently created first.
 func ListSessionsForUser(userID int64) ([]Session, error) {
 	rows, err := DB.Query(`
-		SELECT s.id, s.uuid, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
-		FROM sessions s
-		JOIN session_types st ON st.id = s.session_type_id
+		SELECT `+sessionSelect+`
 		WHERE s.user_id = $1 AND s.is_valid = true AND s.expires_at >= $2
 		ORDER BY s.created_at DESC
 	`, userID, time.Now().Unix())
@@ -76,8 +86,8 @@ func ListSessionsForUser(userID int64) ([]Session, error) {
 
 	var sessions []Session
 	for rows.Next() {
-		var s Session
-		if err := rows.Scan(&s.ID, &s.SessionID, &s.ExpiresAt, &s.IsValid, &s.UserId, &s.CreatedAt, &s.UserAgent, &s.IPAddress, &s.ClientType); err != nil {
+		s, err := scanSession(rows)
+		if err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, s)

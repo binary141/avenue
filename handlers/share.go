@@ -93,9 +93,7 @@ func (s *Server) ListFileShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -111,9 +109,7 @@ func (s *Server) ListUserShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareLinkWithFileName{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -129,9 +125,7 @@ func (s *Server) ListExpiredUserShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareLinkWithFileName{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 

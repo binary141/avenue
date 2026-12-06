@@ -70,9 +70,7 @@ func (s *Server) ListFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -89,9 +87,7 @@ func (s *Server) ListUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -108,9 +104,7 @@ func (s *Server) ListExpiredUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
@@ -149,12 +143,8 @@ func (s *Server) GetSharedFolderContents(c *gin.Context) {
 		return
 	}
 
-	if files == nil {
-		files = []sdk.File{}
-	}
-	if folders == nil {
-		folders = []sdk.Folder{}
-	}
+	files = nonNil(files)
+	folders = nonNil(folders)
 
 	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
 		FolderName:  link.FolderName,
@@ -198,12 +188,8 @@ func (s *Server) BrowseSharedSubFolder(c *gin.Context) {
 		return
 	}
 
-	if files == nil {
-		files = []sdk.File{}
-	}
-	if folders == nil {
-		folders = []sdk.Folder{}
-	}
+	files = nonNil(files)
+	folders = nonNil(folders)
 
 	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
 		FolderName:  subFolder.Name,

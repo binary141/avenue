@@ -263,18 +263,14 @@ func (s *Server) CreateUser(c *gin.Context) {
 
 	if req.SendEmail {
 		// Capture request fields before entering the goroutine — gin may recycle the context.
-		scheme := "https"
-		if c.Request.TLS == nil {
-			scheme = "http"
-		}
-		host := c.Request.Host
-		go func(userID int64, userEmail, scheme, host string) {
+		baseURL := requestBaseURL(c)
+		go func(userID int64, userEmail, baseURL string) {
 			token, err := db.CreatePasswordResetToken(userID)
 			if err != nil {
 				logger.Errorf("email(user created): create reset token: %v", err)
 				return
 			}
-			setPasswordURL := scheme + "://" + host + "/reset-password?token=" + token
+			setPasswordURL := resetPasswordURL(baseURL, token)
 			if err := email.Send(email.Message{
 				To:      userEmail,
 				Subject: "Your Avenue account has been created",
@@ -283,7 +279,7 @@ func (s *Server) CreateUser(c *gin.Context) {
 			}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
 				logger.Errorf("email(user created): %v", err)
 			}
-		}(nu.ID, nu.Email, scheme, host)
+		}(nu.ID, nu.Email, baseURL)
 	}
 
 	// todo allow pagination

@@ -169,14 +169,9 @@ func (s *Server) UploadStatus(c *gin.Context) {
 // doesn't exist (already completed, expired and swept, or belongs to someone
 // else).
 func (s *Server) loadUploadSession(c *gin.Context) (int64, *db.UploadSession, bool) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	userIDInt, err := requestUserIDInt(c)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not get user id", err)
-		return 0, nil, false
-	}
-	userIDInt, err := strconv.ParseInt(userID, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
 		return 0, nil, false
 	}
 

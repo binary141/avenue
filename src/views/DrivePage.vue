@@ -179,6 +179,10 @@
 
               <!-- Actions -->
               <span class="row-actions flex items-center gap-1" :class="{ 'row-actions--menu-open': openMenuId === 'folder-' + item.uuid }">
+                <span class="icon-btn" title="Download">
+                  <a @click.stop :href="getFolderDownloadURL(item.uuid)">⬇️</a>
+                </span>
+
                 <span v-if="canEdit" class="row-menu-wrap">
                   <span class="icon-btn" title="More" @click.stop="toggleRowMenu('folder-' + item.uuid)">⋮</span>
                   <div v-if="openMenuId === 'folder-' + item.uuid" class="row-menu" :style="rowMenuStyle" @click.stop>
@@ -1039,6 +1043,15 @@ function getDownloadURL(fileId: string): string {
   const baseURL = import.meta.env.VITE_APP_API_URL || '';
 
   return `${baseURL}v1/file/${fileId}`
+}
+
+// A single folder's zip, streamed by the backend with its subfolders. The
+// server names the archive after the folder via Content-Disposition.
+function getFolderDownloadURL(folderId: string): string {
+  const baseURL = import.meta.env.VITE_APP_API_URL || '';
+  const params = new URLSearchParams({ folderIds: folderId });
+
+  return `${baseURL}v1/files/zip?${params.toString()}`;
 }
 
 function downloadSelectedFiles() {

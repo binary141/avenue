@@ -2,18 +2,18 @@
 - [X] Get logout working
 - [X] Only let the user interact with files that they have ownership of
 - [] File permissions
-- [] File sharing
+- [X] File sharing
 - [X] Have an admin page to create and alter existing users
 - [X] Allow files of any file size. Maybe make it env driven?
 - [X] Folder creation in the ui
 - [X] Breadcrumb the folder tree in the ui for easier navigation
 - [X] Bulk delete of files (maybe have a multi-select in the list)
-- [] Add way to move files around
+- [X] Add way to move files around
 - [] Fileviewer in ui? How would this be implemented?
-- [] Password resets
-- [] Add file search
-- [] Add trash can
-- [] Add worker to actually delete files that are in the trash after X days
+- [X] Password resets
+- [X] Add file search
+- [X] Add trash can
+- [X] Add worker to actually delete files that are in the trash after X days
 - [] Consolidate api wrapper and have a unified logout if a 401 response is received. Currently broken in a handful of places
 
 # backend
@@ -55,7 +55,8 @@ All variables are optional; defaults are shown below.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `MAX_FILE_BYTE_SIZE` | `209715200` (200MB) | Max upload size per file, in bytes. |
+| `MAX_FILE_BYTE_SIZE` | `209715200` (200 MiB) | Max upload size per file, in bytes. |
+| `UPLOAD_CHUNK_SIZE` | `16777216` (16 MiB) | Chunk size in bytes advertised to clients for chunked uploads. |
 | `REGISTRATION_ENABLED` | `false` | Allows public self-registration via `/register` when `true`. |
 | `ENABLE_FILE_SHARING` | `false` | Enables public share-link endpoints/routes for files. |
 | `ENABLE_FOLDER_SHARING` | `false` | Enables public share-link endpoints/routes for folders. |
@@ -76,6 +77,8 @@ All variables are optional; defaults are shown below.
 | `TRASH_RETENTION` | `720h` (30 days) | How long an item sits in the trash before being permanently deleted. |
 | `TRASH_SWEEP_INTERVAL` | `5m` | How often the trash sweeper runs. |
 | `SESSION_SWEEP_INTERVAL` | `1h` | How often expired/invalidated sessions are purged from the database. |
+| `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked-upload session is kept before being cleaned up. |
+| `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often the upload-session sweeper runs. |
 
 # frontend
 

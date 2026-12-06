@@ -1,6 +1,4 @@
-# Keep in sync with the go directive in go.mod (the source of truth).
-ARG GO_VERSION=1.26.1
-FROM golang:${GO_VERSION}-alpine AS builder
+FROM golang:1.26.1-alpine AS builder
 
 WORKDIR /app
 

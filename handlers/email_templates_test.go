@@ -8,9 +8,9 @@ import (
 func TestEmailTemplates(t *testing.T) {
 	t.Parallel()
 
-	renderers := map[string]func(string) string{
-		"user created":    userCreatedHTML,
-		"forgot password": forgotPasswordHTML,
+	renderers := map[string]string{
+		"user created":    "user_created.html",
+		"forgot password": "forgot_password.html",
 	}
 
 	tests := []struct {
@@ -37,11 +37,11 @@ func TestEmailTemplates(t *testing.T) {
 		},
 	}
 
-	for name, render := range renderers {
+	for name, tmpl := range renderers {
 		for _, tt := range tests {
 			t.Run(name+"/"+tt.name, func(t *testing.T) {
 				t.Parallel()
-				got := render(tt.url)
+				got := renderEmailHTML(tmpl, tt.url)
 				if got == "" {
 					t.Fatal("rendered HTML is empty")
 				}

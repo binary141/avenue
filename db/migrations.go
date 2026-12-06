@@ -3,8 +3,7 @@ package db
 import (
 	"embed"
 	"fmt"
-	"path/filepath"
-	"sort"
+	"path"
 	"strings"
 
 	"avenue/backend/logger"
@@ -23,19 +22,15 @@ func RunMigrations() error {
 		return fmt.Errorf("migrations: read dir: %w", err)
 	}
 
-	var names []string
+	// ReadDir returns entries sorted by name, which is the order to apply them.
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".sql" {
+		if entry.IsDir() || path.Ext(entry.Name()) != ".sql" {
 			continue
 		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
+		name := strings.TrimSuffix(entry.Name(), ".sql")
 
-	for _, filename := range names {
-		name := strings.TrimSuffix(filename, ".sql")
-
-		applied, err := isMigrationApplied(name)
+		var applied bool
+		err := DB.QueryRow("SELECT EXISTS(SELECT 1 FROM migrations WHERE name = $1)", name).Scan(&applied)
 		if err != nil {
 			return fmt.Errorf("migrations: check %s: %w", name, err)
 		}
@@ -43,10 +38,10 @@ func RunMigrations() error {
 			continue
 		}
 
-		path := "migrations/" + filename
-		sql, err := migrationFS.ReadFile(path)
+		file := path.Join("migrations", entry.Name())
+		sql, err := migrationFS.ReadFile(file)
 		if err != nil {
-			return fmt.Errorf("migrations: read %s: %w", path, err)
+			return fmt.Errorf("migrations: read %s: %w", file, err)
 		}
 
 		if err := applyMigration(name, string(sql)); err != nil {
@@ -65,15 +60,6 @@ func ensureMigrationsTable() error {
 		applied_at TIMESTAMP NOT NULL DEFAULT now()
 	)`)
 	return err
-}
-
-func isMigrationApplied(name string) (bool, error) {
-	var count int
-	err := DB.QueryRow("SELECT COUNT(*) FROM migrations WHERE name = $1", name).Scan(&count)
-	if err != nil {
-		return false, err
-	}
-	return count > 0, nil
 }
 
 // applyMigration runs a migration and records it in one transaction, so a

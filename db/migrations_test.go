@@ -28,7 +28,11 @@ func TestEmbeddedMigrationsAreOrderedAndContiguous(t *testing.T) {
 			t.Errorf("migration %q does not match NNNN_snake_case.sql", entry.Name())
 			continue
 		}
-		n, _ := strconv.Atoi(m[1])
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Errorf("migration %q: bad number %q: %v", entry.Name(), m[1], err)
+			continue
+		}
 		if want := i + 1; n != want {
 			t.Errorf("migration %q has number %d, want %d (gap or duplicate)", entry.Name(), n, want)
 		}

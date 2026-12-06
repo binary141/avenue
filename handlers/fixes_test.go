@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Not parallel: t.Setenv mutates process environment.
 func TestPublicBaseURL(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -41,9 +42,9 @@ func TestPublicBaseURL(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestSetupRoutesWithoutAllowedOriginsDoesNotPanic(t *testing.T) {
 	t.Setenv("ALLOWED_ORIGINS", "")
-	gin.SetMode(gin.TestMode)
 
 	s := &Server{router: gin.New()}
 	s.SetupRoutes()
@@ -65,22 +66,14 @@ func TestSlidingWindowLimiterDropsUnusedKeys(t *testing.T) {
 		l.allow(key)
 	}
 
-	deadline := time.Now().Add(dropKeysTimeout)
-	for {
+	eventually(t, dropKeysTimeout, dropKeysPoll, "stale keys to be dropped", func() bool {
 		// A call on an unrelated key triggers the once-per-window sweep.
-		time.Sleep(dropKeysPoll)
 		l.allow("live")
 
 		l.mu.Lock()
-		size := len(l.events)
-		l.mu.Unlock()
-		if size == 1 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for stale keys to be dropped; %d keys remain", dropKeysTimeout, size)
-		}
-	}
+		defer l.mu.Unlock()
+		return len(l.events) == 1
+	})
 }
 
 func TestCopyAtMost(t *testing.T) {

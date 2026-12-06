@@ -15,25 +15,24 @@ import (
 // (see db.FolderAccess). A user with no access at all — including for a folder
 // that doesn't exist — gets a 404 so folder ids can't be probed; a user who
 // can see it but not do this to it gets a 403. On failure it writes the
-// response and returns false; otherwise it returns the user's access level and
-// true.
-func requireFolderAccess(c *gin.Context, folderID, userID string, minAccess int) (int, bool) {
+// response and returns false.
+func requireFolderAccess(c *gin.Context, folderID, userID string, minAccess int) bool {
 	level, err := db.FolderAccess(folderID, userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not check folder access", err)
-		return 0, false
+		return false
 	}
-	return level, checkAccess(c, level, minAccess, "folder")
+	return checkAccess(c, level, minAccess, "folder")
 }
 
 // requireFileAccess is requireFolderAccess for a file.
-func requireFileAccess(c *gin.Context, fileID, userID string, minAccess int) (int, bool) {
+func requireFileAccess(c *gin.Context, fileID, userID string, minAccess int) bool {
 	level, err := db.FileAccess(fileID, userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not check file access", err)
-		return 0, false
+		return false
 	}
-	return level, checkAccess(c, level, minAccess, "file")
+	return checkAccess(c, level, minAccess, "file")
 }
 
 func checkAccess(c *gin.Context, level, minAccess int, kind string) bool {
@@ -67,7 +66,7 @@ func resolveUploadOwner(c *gin.Context, userID, parent string) (int64, bool) {
 		return id, true
 	}
 
-	if _, ok := requireFolderAccess(c, parent, userID, db.AccessEditor); !ok {
+	if !requireFolderAccess(c, parent, userID, db.AccessEditor) {
 		return 0, false
 	}
 

@@ -76,11 +76,7 @@ func (l *slidingWindowLimiter) allow(key string) bool {
 	}
 
 	if len(kept) >= l.max {
-		if len(kept) == 0 {
-			delete(l.events, key)
-		} else {
-			l.events[key] = kept
-		}
+		l.events[key] = kept
 		return false
 	}
 

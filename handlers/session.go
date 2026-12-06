@@ -24,7 +24,11 @@ func (s *Server) ListSessions(c *gin.Context) {
 		return
 	}
 
-	currentSessionID, _ := shared.GetSessionIDFromContext(ctx)
+	currentSessionID, err := shared.GetSessionIDFromContext(ctx)
+	if err != nil {
+		respond(c, http.StatusBadRequest, "", errors.New("current session not found"))
+		return
+	}
 
 	sessions, err := db.ListSessionsForUser(userID)
 	if err != nil {
@@ -68,17 +72,19 @@ func (s *Server) RevokeSession(c *gin.Context) {
 	}
 	sessionID := path.SessionID
 
-	currentSessionID, _ := shared.GetSessionIDFromContext(ctx)
-	sessions, err := db.ListSessionsForUser(userID)
+	currentSessionID, err := shared.GetSessionIDFromContext(ctx)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "", fmt.Errorf("list sessions: %w", err))
+		respond(c, http.StatusBadRequest, "", errors.New("current session not found"))
 		return
 	}
-	for _, sess := range sessions {
-		if sess.ID == sessionID && sess.SessionID == currentSessionID {
-			respond(c, http.StatusBadRequest, "", errors.New("cannot revoke your current session; use logout instead"))
-			return
-		}
+	current, isValid, err := db.IsValidSession(currentSessionID)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("look up current session: %w", err))
+		return
+	}
+	if isValid && current.ID == sessionID {
+		respond(c, http.StatusBadRequest, "", errors.New("cannot revoke your current session; use logout instead"))
+		return
 	}
 
 	if err := db.DeleteSessionByIDForUser(sessionID, userID); err != nil {

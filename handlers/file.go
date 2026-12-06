@@ -422,7 +422,7 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	fileID := c.Param("fileID")
-	if _, ok := requireFileAccess(c, fileID, userID, db.AccessEditor); !ok {
+	if !requireFileAccess(c, fileID, userID, db.AccessEditor) {
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, fileID, userID, "file") {
@@ -430,7 +430,7 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if _, ok := requireFolderAccess(c, req.Parent, userID, db.AccessEditor); !ok {
+		if !requireFolderAccess(c, req.Parent, userID, db.AccessEditor) {
 			return
 		}
 	}
@@ -456,7 +456,7 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
-	if _, ok := requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor); !ok {
+	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
 		return
 	}
 
@@ -719,7 +719,7 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	if _, ok := requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor); !ok {
+	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, c.Param("fileID"), userID, "file") {

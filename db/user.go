@@ -244,12 +244,9 @@ func UpdateUsage(userID int64, delta int64) error {
 // UpsertRootUser creates the admin account from env vars if it doesn't already exist.
 // If ROOT_USER_RESET=true is set, the root user's password is also updated on startup.
 func UpsertRootUser() error {
-	email, err := requireEnvUnlessDev("ROOT_USER_EMAIL", "root@gmail.com")
-	if err != nil {
-		return fmt.Errorf("root user: %w", err)
-	}
-	password, err := requireEnvUnlessDev("ROOT_USER_PASSWORD", "password")
-	if err != nil {
+	email, emailErr := requireEnvUnlessDev("ROOT_USER_EMAIL", "root@gmail.com")
+	password, passwordErr := requireEnvUnlessDev("ROOT_USER_PASSWORD", "password")
+	if err := errors.Join(emailErr, passwordErr); err != nil {
 		return fmt.Errorf("root user: %w", err)
 	}
 
@@ -285,7 +282,6 @@ func UpsertRootUser() error {
 		if err != nil {
 			return fmt.Errorf("unable to upsert root user: %w", err)
 		}
-		return nil
 	}
 
 	return nil

@@ -145,7 +145,10 @@ func TestUploadSessionRoutes(t *testing.T) {
 			var gotMethod, gotPath, gotBody, gotAuth string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotMethod, gotPath, gotAuth = r.Method, r.URL.Path, r.Header.Get("Authorization")
-				b, _ := io.ReadAll(r.Body)
+				b, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+				}
 				gotBody = strings.TrimSpace(string(b))
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.respond)
@@ -241,7 +244,10 @@ func TestUploadChunkRangeHeader(t *testing.T) {
 			var gotRange, gotBody string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotRange = r.Header.Get("Content-Range")
-				b, _ := io.ReadAll(r.Body)
+				b, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+				}
 				gotBody = string(b)
 				_, _ = w.Write([]byte(`{"uploadId":"up-1","bytesReceived":1}`))
 			}))
@@ -295,15 +301,22 @@ func TestUploadFileChunkedFlow(t *testing.T) {
 				switch {
 				case r.Method == http.MethodPost && r.URL.Path == "/v1/upload":
 					var body InitUploadRequest
-					_ = json.NewDecoder(r.Body).Decode(&body)
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Errorf("decode init request: %v", err)
+					}
 					initParent = body.Parent
 					w.WriteHeader(http.StatusCreated)
 					_, _ = w.Write([]byte(`{"uploadId":"up-1","bytesReceived":0}`))
 				case r.Method == http.MethodPut:
 					ranges = append(ranges, r.Header.Get("Content-Range"))
 					var start, end, total int64
-					_, _ = fmt.Sscanf(r.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &total)
-					n, _ := io.Copy(io.Discard, r.Body)
+					if _, err := fmt.Sscanf(r.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &total); err != nil {
+						t.Errorf("parse Content-Range %q: %v", r.Header.Get("Content-Range"), err)
+					}
+					n, err := io.Copy(io.Discard, r.Body)
+					if err != nil {
+						t.Errorf("read chunk body: %v", err)
+					}
 					if n != end-start+1 {
 						t.Errorf("chunk body is %d bytes, Content-Range says %d", n, end-start+1)
 					}

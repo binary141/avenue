@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"avenue/backend/sdk"
@@ -149,42 +150,72 @@ func ListFolderFilesForZip(folderID, userID string) ([]ZipFileEntry, error) {
 	return entries, rows.Err()
 }
 
+// trashSubtrees soft-deletes folderIDs and the files directly inside them,
+// and revokes the share links pointing at any of them.
+func trashSubtrees(tx *sqlx.Tx, folderIDs []int64) error {
+	if len(folderIDs) == 0 {
+		return nil
+	}
+
+	statements := []string{
+		`UPDATE folders SET deleted_at = now() WHERE id = ANY($1) AND deleted_at IS NULL`,
+		`UPDATE files SET deleted_at = now() WHERE parent_id = ANY($1) AND deleted_at IS NULL`,
+		`DELETE FROM share_folder_links WHERE folder_id = ANY($1)`,
+		`DELETE FROM share_links WHERE file_id IN (SELECT id FROM files WHERE parent_id = ANY($1))`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement, pq.Array(folderIDs)); err != nil {
+			return fmt.Errorf("unable to trash folder subtrees (statement '%s'): %w", statement, err)
+		}
+	}
+	return nil
+}
+
+// restoreSubtrees un-trashes folderIDs and the files directly inside them.
+func restoreSubtrees(tx *sqlx.Tx, folderIDs []int64) error {
+	if len(folderIDs) == 0 {
+		return nil
+	}
+
+	statements := []string{
+		`UPDATE folders SET deleted_at = NULL WHERE id = ANY($1)`,
+		`UPDATE files SET deleted_at = NULL WHERE parent_id = ANY($1)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement, pq.Array(folderIDs)); err != nil {
+			return fmt.Errorf("unable to restore folder subtrees (statement '%s'): %w", statement, err)
+		}
+	}
+	return nil
+}
+
 // TrashFolder soft-deletes folderID and its entire subtree (nested folders
 // and all files within them) if userID owns it or has edit access to the
-// folder it lives in (see folder_can_restructure), and revokes any share links pointing into
-// that subtree.
+// folder it lives in (see folder_can_restructure), and revokes any share links
+// pointing into that subtree. Returns sql.ErrNoRows if there is no such
+// folder or userID can't trash it.
 func TrashFolder(folderID, userID string) error {
 	tx, err := DB.Beginx()
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var rootID int64
-	err = tx.QueryRow(
+	err = tx.Get(&rootID,
 		`SELECT id FROM folders WHERE uuid=$1 AND folder_can_restructure(id, $2::BIGINT) AND deleted_at IS NULL`,
 		folderID, userID,
-	).Scan(&rootID)
+	)
 	if err != nil {
 		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
 	}
 
 	ids, err := folderSubtreeIDs(tx, rootID)
 	if err != nil {
-		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
+		return err
 	}
-
-	if _, err := tx.Exec(`UPDATE folders SET deleted_at = now() WHERE id = ANY($1) AND deleted_at IS NULL`, pq.Array(ids)); err != nil {
-		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
-	}
-	if _, err := tx.Exec(`UPDATE files SET deleted_at = now() WHERE parent_id = ANY($1) AND deleted_at IS NULL`, pq.Array(ids)); err != nil {
-		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
-	}
-	if _, err := tx.Exec(`DELETE FROM share_folder_links WHERE folder_id = ANY($1)`, pq.Array(ids)); err != nil {
-		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
-	}
-	if _, err := tx.Exec(`DELETE FROM share_links WHERE file_id IN (SELECT id FROM files WHERE parent_id = ANY($1))`, pq.Array(ids)); err != nil {
-		return fmt.Errorf("unable to trash folder (folderID '%s', userID '%s'): %w", folderID, userID, err)
+	if err := trashSubtrees(tx, ids); err != nil {
+		return err
 	}
 
 	return tx.Commit()
@@ -201,9 +232,9 @@ func BulkTrash(fileIDs, folderIDs []string, userID string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var subtreeIDs []int64
 	if len(folderIDs) > 0 {
-		rows, err := tx.Query(`
+		var subtreeIDs []int64
+		err := tx.Select(&subtreeIDs, `
 			WITH RECURSIVE subtree AS (
 				SELECT id FROM folders
 				WHERE uuid = ANY($1::text[]) AND folder_can_restructure(id, $2::BIGINT) AND deleted_at IS NULL
@@ -217,40 +248,7 @@ func BulkTrash(fileIDs, folderIDs []string, userID string) error {
 		if err != nil {
 			return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
 		}
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				_ = rows.Close()
-				if err != nil {
-					return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
-				}
-				return nil
-			}
-			subtreeIDs = append(subtreeIDs, id)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			if err != nil {
-				return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
-			}
-			return nil
-		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("unable to close rows: %w", err)
-		}
-	}
-
-	if len(subtreeIDs) > 0 {
-		if _, err := tx.Exec(`UPDATE folders SET deleted_at = now() WHERE id = ANY($1) AND deleted_at IS NULL`, pq.Array(subtreeIDs)); err != nil {
-			return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
-		}
-		if _, err := tx.Exec(`UPDATE files SET deleted_at = now() WHERE parent_id = ANY($1) AND deleted_at IS NULL`, pq.Array(subtreeIDs)); err != nil {
-			return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
-		}
-		if _, err := tx.Exec(`DELETE FROM share_folder_links WHERE folder_id = ANY($1)`, pq.Array(subtreeIDs)); err != nil {
-			return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
-		}
-		if _, err := tx.Exec(`DELETE FROM share_links WHERE file_id IN (SELECT id FROM files WHERE parent_id = ANY($1))`, pq.Array(subtreeIDs)); err != nil {
+		if err := trashSubtrees(tx, subtreeIDs); err != nil {
 			return fmt.Errorf("unable to bulk trash (userID '%s'): %w", userID, err)
 		}
 	}
@@ -286,9 +284,9 @@ func BulkRestore(fileIDs, folderIDs []string, userID string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var subtreeIDs []int64
 	if len(folderIDs) > 0 {
-		rows, err := tx.Query(`
+		var subtreeIDs []int64
+		err := tx.Select(&subtreeIDs, `
 			WITH RECURSIVE roots AS (
 				SELECT id FROM folders
 				WHERE uuid = ANY($1::text[]) AND owner_id = $2::BIGINT AND deleted_at IS NOT NULL
@@ -303,34 +301,7 @@ func BulkRestore(fileIDs, folderIDs []string, userID string) error {
 		if err != nil {
 			return fmt.Errorf("unable to bulk restore (userID '%s'): %w", userID, err)
 		}
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				_ = rows.Close()
-				if err != nil {
-					return fmt.Errorf("unable to bulk restore (userID '%s'): %w", userID, err)
-				}
-				return nil
-			}
-			subtreeIDs = append(subtreeIDs, id)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			if err != nil {
-				return fmt.Errorf("unable to bulk restore (userID '%s'): %w", userID, err)
-			}
-			return nil
-		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("unable to close rows: %w", err)
-		}
-	}
-
-	if len(subtreeIDs) > 0 {
-		if _, err := tx.Exec(`UPDATE folders SET deleted_at = NULL WHERE id = ANY($1)`, pq.Array(subtreeIDs)); err != nil {
-			return fmt.Errorf("unable to bulk restore (userID '%s'): %w", userID, err)
-		}
-		if _, err := tx.Exec(`UPDATE files SET deleted_at = NULL WHERE parent_id = ANY($1)`, pq.Array(subtreeIDs)); err != nil {
+		if err := restoreSubtrees(tx, subtreeIDs); err != nil {
 			return fmt.Errorf("unable to bulk restore (userID '%s'): %w", userID, err)
 		}
 	}
@@ -376,8 +347,11 @@ func BulkMove(fileIDs, folderIDs []string, parent, userID string) error {
 		}
 		parentID = sql.NullInt64{Int64: id, Valid: true}
 		destOwner = owner
-	} else if err := tx.QueryRow(`SELECT $1::BIGINT`, userID).Scan(&destOwner); err != nil {
-		return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+	} else {
+		destOwner, err = strconv.ParseInt(userID, 10, 64)
+		if err != nil {
+			return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+		}
 	}
 
 	var crossOwner int
@@ -444,32 +418,48 @@ func BulkMove(fileIDs, folderIDs []string, parent, userID string) error {
 func RestoreFolder(folderID, ownerID string) error {
 	tx, err := DB.Beginx()
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to restore folder (folderID '%s', ownerID '%s'): %w", folderID, ownerID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var rootID int64
-	err = tx.QueryRow(
+	err = tx.Get(&rootID,
 		`SELECT id FROM folders WHERE uuid=$1 AND owner_id=$2::BIGINT AND deleted_at IS NOT NULL`,
 		folderID, ownerID,
-	).Scan(&rootID)
+	)
 	if err != nil {
 		return fmt.Errorf("unable to restore folder (folderID '%s', ownerID '%s'): %w", folderID, ownerID, err)
 	}
 
 	ids, err := folderSubtreeIDs(tx, rootID)
 	if err != nil {
-		return fmt.Errorf("unable to restore folder (folderID '%s', ownerID '%s'): %w", folderID, ownerID, err)
+		return err
 	}
-
-	if _, err := tx.Exec(`UPDATE folders SET deleted_at = NULL WHERE id = ANY($1)`, pq.Array(ids)); err != nil {
-		return fmt.Errorf("unable to restore folder (folderID '%s', ownerID '%s'): %w", folderID, ownerID, err)
-	}
-	if _, err := tx.Exec(`UPDATE files SET deleted_at = NULL WHERE parent_id = ANY($1)`, pq.Array(ids)); err != nil {
-		return fmt.Errorf("unable to restore folder (folderID '%s', ownerID '%s'): %w", folderID, ownerID, err)
+	if err := restoreSubtrees(tx, ids); err != nil {
+		return err
 	}
 
 	return tx.Commit()
+}
+
+// deleteFolderFiles hard-deletes the files directly inside folderIDs and
+// returns what the caller needs to remove their blobs and fix quota usage.
+func deleteFolderFiles(tx *sqlx.Tx, folderIDs []int64) ([]sdk.File, error) {
+	rows, err := tx.Query(`DELETE FROM files WHERE parent_id = ANY($1) RETURNING uuid, created_by, file_size`, pq.Array(folderIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []sdk.File
+	for rows.Next() {
+		var f sdk.File
+		if err := rows.Scan(&f.UUID, &f.CreatedBy, &f.FileSize); err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, rows.Err()
 }
 
 // PurgeFolder permanently deletes a trashed folder and its entire subtree
@@ -479,15 +469,15 @@ func RestoreFolder(folderID, ownerID string) error {
 func PurgeFolder(folderID, ownerID string) ([]sdk.File, error) {
 	tx, err := DB.Beginx()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to purge folder: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var rootID int64
-	err = tx.QueryRow(
+	err = tx.Get(&rootID,
 		`SELECT id FROM folders WHERE uuid=$1 AND owner_id=$2::BIGINT AND deleted_at IS NOT NULL`,
 		folderID, ownerID,
-	).Scan(&rootID)
+	)
 	if err != nil {
 		return nil, fmt.Errorf("unable to purge folder: %w", err)
 	}
@@ -497,31 +487,9 @@ func PurgeFolder(folderID, ownerID string) ([]sdk.File, error) {
 		return nil, fmt.Errorf("unable to purge folder: %w", err)
 	}
 
-	rows, err := tx.Query(`DELETE FROM files WHERE parent_id = ANY($1) RETURNING uuid, created_by, file_size`, pq.Array(ids))
+	files, err := deleteFolderFiles(tx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("unable to purge folder: %w", err)
-	}
-	var files []sdk.File
-	for rows.Next() {
-		var f sdk.File
-		if err := rows.Scan(&f.UUID, &f.CreatedBy, &f.FileSize); err != nil {
-			_ = rows.Close()
-			if err != nil {
-				return nil, fmt.Errorf("unable to purge folder: %w", err)
-			}
-			return nil, nil
-		}
-		files = append(files, f)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		if err != nil {
-			return nil, fmt.Errorf("unable to purge folder: %w", err)
-		}
-		return nil, nil
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("unable to close rows: %w", err)
 	}
 
 	if _, err := tx.Exec(`DELETE FROM folders WHERE id = ANY($1)`, pq.Array(ids)); err != nil {
@@ -620,18 +588,35 @@ func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, 
 		return nil, fmt.Errorf("unable to list child folders of '%s': %w", parentID, err)
 	}
 
-	query := `
+	if parentID == "" || parentID == shared.ROOTFOLDERID {
+		folders, err := queryFolders(
+			`SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name `+dir+`, id LIMIT $2 OFFSET $3`,
+			userID, limit, offset,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("unable to list child folder (parentID '%s', userID '%s'): %w", parentID, userID, err)
+		}
+		return folders, nil
+	}
+
+	folders, err := queryFolders(`
 		SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5)
-			  AND deleted_at IS NULL ORDER BY name ` + dir + `, id LIMIT $3 OFFSET $4`
-	args := []any{parentID, userID, limit, offset, AccessViewer}
-	if parentID == "" || parentID == shared.ROOTFOLDERID {
-		query = `SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name ` + dir + `, id LIMIT $2 OFFSET $3`
-		args = []any{userID, limit, offset}
-	}
-	rows, err := DB.Query(query, args...)
+			  AND deleted_at IS NULL ORDER BY name `+dir+`, id LIMIT $3 OFFSET $4`,
+		parentID, userID, limit, offset, AccessViewer,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("unable to list child folder (parentID '%s', userID '%s'): %w", parentID, userID, err)
+	}
+	return folders, nil
+}
+
+// queryFolders runs a query selecting (id, uuid, name, parent_id, owner_id)
+// and scans the rows into folders.
+func queryFolders(query string, args ...any) ([]sdk.Folder, error) {
+	rows, err := DB.Query(query, args...)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -639,7 +624,7 @@ func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, 
 	for rows.Next() {
 		var f sdk.Folder
 		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.ParentID, &f.OwnerID); err != nil {
-			return nil, fmt.Errorf("unable to list child folder (parentID '%s', userID '%s'): %w", parentID, userID, err)
+			return nil, err
 		}
 		folders = append(folders, f)
 	}
@@ -679,7 +664,7 @@ func CountChildFolders(parentID, userID string) (int, error) {
 // the trail ends at the shared folder itself instead of leaking the names of
 // the owner's private folders above it.
 func ListFolderParents(folderID, userID string) ([]sdk.Folder, error) {
-	rows, err := DB.Query(`
+	folders, err := queryFolders(`
 		WITH RECURSIVE folder_breadcrumbs (id, uuid, name, parent_id, owner_id, depth) AS (
 			SELECT id, uuid, name, parent_id, owner_id, 0
 			FROM folders
@@ -698,15 +683,5 @@ func ListFolderParents(folderID, userID string) ([]sdk.Folder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list folder parents: %w", err)
 	}
-	defer rows.Close()
-
-	var folders []sdk.Folder
-	for rows.Next() {
-		var f sdk.Folder
-		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.ParentID, &f.OwnerID); err != nil {
-			return nil, fmt.Errorf("unable to list folder parents: %w", err)
-		}
-		folders = append(folders, f)
-	}
-	return folders, rows.Err()
+	return folders, nil
 }

@@ -1,9 +1,9 @@
 package apitests
 
 import (
-	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -12,8 +12,6 @@ import (
 )
 
 const (
-	uaPassword = "Sup3rSecretPassw0rd!"
-
 	// Slack for comparing server-computed session expiry against the clock
 	// here; far larger than any realistic request latency.
 	uaExpirySlack = 2 * time.Minute
@@ -42,37 +40,33 @@ func uaRegister(t *testing.T, client *sdk.Client) string {
 		t.Skip("skipping: registration disabled, can't create a throwaway account")
 	}
 
-	email := uniqueName("uatest") + "@example.com"
-	if _, err := client.Register(http.Header{}, sdk.RegisterRequest{Email: email, Password: uaPassword, FirstName: "UA", LastName: "Test"}); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	return email
+	return registerUser(t, client)
 }
 
 // uaTryLogin logs in, waiting out the server's per-IP login rate limit (429)
 // rather than failing: this suite logs in more often than one window allows,
 // and other test files share the same limit.
-func uaTryLogin(client *sdk.Client, req sdk.LoginRequest, mobile bool) (sdk.V1LoginResponse, error) {
+func uaTryLogin(t *testing.T, client *sdk.Client, req sdk.LoginRequest, mobile bool) (sdk.V1LoginResponse, error) {
+	t.Helper()
+
 	login := client.Login
 	if mobile {
 		login = client.LoginMobile
 	}
 
-	deadline := time.Now().Add(uaRateLimitWait)
-	for {
-		resp, err := login(http.Header{}, req)
-		var apiErr *sdk.APIError
-		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests || time.Now().After(deadline) {
-			return resp, err
-		}
-		time.Sleep(uaRateLimitPoll)
-	}
+	var resp sdk.V1LoginResponse
+	var err error
+	waitUntil(t, uaRateLimitWait, uaRateLimitPoll, "the login rate limit to clear", func() bool {
+		resp, err = login(http.Header{}, req)
+		return !isStatus(err, http.StatusTooManyRequests)
+	})
+	return resp, err
 }
 
 func uaLogin(t *testing.T, client *sdk.Client, email, password string, mobile bool) (sdk.V1LoginResponse, http.Header) {
 	t.Helper()
 
-	resp, err := uaTryLogin(client, sdk.LoginRequest{Email: email, Password: password}, mobile)
+	resp, err := uaTryLogin(t, client, sdk.LoginRequest{Email: email, Password: password}, mobile)
 	if err != nil {
 		t.Fatalf("login as %s (mobile=%v): %v", email, mobile, err)
 	}
@@ -158,7 +152,7 @@ func TestLoginFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := uaTryLogin(client, tt.req, tt.mobile)
+			_, err := uaTryLogin(t, client, tt.req, tt.mobile)
 			wantStatus(t, "login", err, tt.status)
 		})
 	}
@@ -374,7 +368,7 @@ func TestUpdatePassword(t *testing.T) {
 		_, err := client.GetProfile(otherH)
 		wantStatus(t, "GetProfile on other session", err, http.StatusUnauthorized)
 
-		_, err = uaTryLogin(client, sdk.LoginRequest{Email: email, Password: uaPassword}, false)
+		_, err = uaTryLogin(t, client, sdk.LoginRequest{Email: email, Password: uaPassword}, false)
 		wantStatus(t, "Login with old password", err, http.StatusUnauthorized)
 
 		_, newH := uaLogin(t, client, email, newPassword, false)
@@ -387,15 +381,11 @@ func TestUpdateProfile(t *testing.T) {
 	client := testClient(t)
 	email := uaRegister(t, client)
 	otherEmail := uaRegister(t, client)
-
 	login, h := uaLogin(t, client, email, uaPassword, false)
-	other, otherH := uaLogin(t, client, otherEmail, uaPassword, false)
-	logoutOnCleanup(t, client, h, otherH)
-
-	ptr := func(s string) *string { return &s }
+	logoutOnCleanup(t, client, h)
 
 	// Sequential subtests: they build on one another's changes to the same
-	// profile (names, then email, then password).
+	// profile (names, then email).
 	t.Run("update own names", func(t *testing.T) {
 		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, FirstName: ptr("Ada"), LastName: ptr("Lovelace")})
 		if err != nil {
@@ -443,15 +433,23 @@ func TestUpdateProfile(t *testing.T) {
 		if updated.Email != newEmail {
 			t.Errorf("email = %q, want %q", updated.Email, newEmail)
 		}
-		email = newEmail
 	})
 
 	t.Run("invalid email", func(t *testing.T) {
 		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr("not-an-email")})
 		wantStatus(t, "UpdateProfile", err, http.StatusBadRequest)
 	})
+}
+
+func TestUpdateProfileCannotEscalateOrTargetOthers(t *testing.T) {
+	t.Parallel()
+	client := testClient(t)
+	login, h := uaLogin(t, client, uaRegister(t, client), uaPassword, false)
+	other, otherH := uaLogin(t, client, uaRegister(t, client), uaPassword, false)
+	logoutOnCleanup(t, client, h, otherH)
 
 	t.Run("non-admin cannot edit another user", func(t *testing.T) {
+		t.Parallel()
 		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: other.UserID, FirstName: ptr("Mallory")})
 		wantStatus(t, "UpdateProfile(other user)", err, http.StatusForbidden)
 
@@ -465,6 +463,7 @@ func TestUpdateProfile(t *testing.T) {
 	})
 
 	t.Run("non-admin cannot grant themselves admin or quota", func(t *testing.T) {
+		t.Parallel()
 		isAdmin, quota := true, int64(1)
 		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, IsAdmin: &isAdmin, Quota: &quota})
 		if err != nil {
@@ -477,17 +476,28 @@ func TestUpdateProfile(t *testing.T) {
 			t.Errorf("non-admin changed their own quota to %d", quota)
 		}
 	})
+}
 
-	t.Run("password change requires the current password", func(t *testing.T) {
-		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr("An0therSecretPassw0rd!")})
+func TestUpdateProfilePassword(t *testing.T) {
+	t.Parallel()
+	client := testClient(t)
+	email := uaRegister(t, client)
+	login, h := uaLogin(t, client, email, uaPassword, false)
+	logoutOnCleanup(t, client, h)
+
+	const newPassword = "An0therSecretPassw0rd!"
+
+	// Sequential subtests: the last one changes the password and revokes
+	// other sessions, which the earlier ones rely on being untouched.
+	t.Run("requires the current password", func(t *testing.T) {
+		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr(newPassword)})
 		wantStatus(t, "UpdateProfile without current password", err, http.StatusBadRequest)
 
-		_, err = client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr("An0therSecretPassw0rd!"), CurrentPassword: ptr("WrongPassw0rd!")})
+		_, err = client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr(newPassword), CurrentPassword: ptr("WrongPassw0rd!")})
 		wantStatus(t, "UpdateProfile with wrong current password", err, http.StatusUnauthorized)
 	})
 
-	t.Run("password change with the current password works", func(t *testing.T) {
-		const newPassword = "An0therSecretPassw0rd!"
+	t.Run("works with the current password", func(t *testing.T) {
 		_, staleH := uaLogin(t, client, email, uaPassword, false)
 		if _, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Password: ptr(newPassword), CurrentPassword: ptr(uaPassword)}); err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
@@ -547,7 +557,7 @@ func uaAdmin(t *testing.T, client *sdk.Client) http.Header {
 		email, password = v, os.Getenv("AVENUE_TEST_PASSWORD")
 	}
 
-	resp, err := uaTryLogin(client, sdk.LoginRequest{Email: email, Password: password}, false)
+	resp, err := uaTryLogin(t, client, sdk.LoginRequest{Email: email, Password: password}, false)
 	if err != nil {
 		t.Skipf("skipping: could not log in as admin %s (set AVENUE_TEST_ADMIN_EMAIL/AVENUE_TEST_ADMIN_PASSWORD): %v", email, err)
 	}
@@ -589,95 +599,103 @@ func TestAdminOnlyRoutesRejectNonAdmins(t *testing.T) {
 	}
 }
 
-func TestAdminUserManagement(t *testing.T) {
-	t.Parallel()
-	client := testClient(t)
-	adminH := uaAdmin(t, client)
+// adminCreateUser has the admin create a throwaway user and returns the
+// request used, so a test can repeat it, along with the created account.
+func adminCreateUser(t *testing.T, client *sdk.Client, adminH http.Header) (sdk.CreateUserRequest, sdk.User) {
+	t.Helper()
 
 	password := uaPassword
-	email := uniqueName("created") + "@example.com"
-	createReq := sdk.CreateUserRequest{Email: email, Password: &password, FirstName: "Made", LastName: "ByAdmin"}
+	req := sdk.CreateUserRequest{Email: uniqueName("created") + "@example.com", Password: &password, FirstName: "Made", LastName: "ByAdmin"}
 
-	users, err := client.CreateUser(adminH, createReq)
+	users, err := client.CreateUser(adminH, req)
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	var created sdk.User
 	for _, u := range users {
-		if u.Email == email {
-			created = u
+		if u.Email == req.Email {
+			return req, u
 		}
 	}
-	if created.ID == 0 {
-		t.Fatalf("created user %s is missing from the returned list of %d users", email, len(users))
-	}
+	t.Fatalf("created user %s is missing from the returned list of %d users", req.Email, len(users))
+	return req, sdk.User{}
+}
+
+func TestAdminCreateUser(t *testing.T) {
+	t.Parallel()
+	client := testClient(t)
+	adminH := uaAdmin(t, client)
+	createReq, created := adminCreateUser(t, client, adminH)
+
 	if created.IsAdmin || !created.CanLogin {
 		t.Errorf("created user = %+v, want a non-admin who can log in", created)
 	}
 
-	// Sequential subtests: they act on one created account, and the quota
-	// subtest changes its password, which the login subtest relies on.
 	t.Run("created user can log in", func(t *testing.T) {
-		_, h := uaLogin(t, client, email, uaPassword, false)
+		t.Parallel()
+		_, h := uaLogin(t, client, createReq.Email, uaPassword, false)
 		logout(t, client, h)
 	})
 
 	t.Run("duplicate email is a conflict", func(t *testing.T) {
+		t.Parallel()
 		_, err := client.CreateUser(adminH, createReq)
 		wantStatus(t, "CreateUser", err, http.StatusConflict)
 	})
 
 	t.Run("a password is required when no invite email is sent", func(t *testing.T) {
+		t.Parallel()
 		_, err := client.CreateUser(adminH, sdk.CreateUserRequest{Email: uniqueName("nopw") + "@example.com", FirstName: "No", LastName: "Pw"})
 		wantStatus(t, "CreateUser", err, http.StatusBadRequest)
 	})
 
 	t.Run("invite without a password creates a user", func(t *testing.T) {
+		t.Parallel()
 		inviteEmail := uniqueName("invited") + "@example.com"
 		users, err := client.CreateUser(adminH, sdk.CreateUserRequest{Email: inviteEmail, FirstName: "In", LastName: "Vited", SendEmail: true})
 		if err != nil {
 			t.Fatalf("CreateUser: %v", err)
 		}
-		found := false
-		for _, u := range users {
-			found = found || u.Email == inviteEmail
-		}
-		if !found {
+		if !slices.ContainsFunc(users, func(u sdk.User) bool { return u.Email == inviteEmail }) {
 			t.Errorf("invited user %s is missing from the returned list", inviteEmail)
 		}
 	})
 
 	t.Run("list users includes the created user and no password hashes", func(t *testing.T) {
+		t.Parallel()
 		all, err := client.GetUsers(adminH)
 		if err != nil {
 			t.Fatalf("GetUsers: %v", err)
 		}
-		found := false
 		for _, u := range all {
-			found = found || u.ID == created.ID
 			if u.Password != "" {
 				t.Errorf("user %d listed with a password hash", u.ID)
 			}
 		}
-		if !found {
+		if !slices.ContainsFunc(all, func(u sdk.User) bool { return u.ID == created.ID }) {
 			t.Errorf("user %d missing from GetUsers (%d users)", created.ID, len(all))
 		}
 	})
+}
+
+func TestAdminUpdateUser(t *testing.T) {
+	t.Parallel()
+	client := testClient(t)
+	adminH := uaAdmin(t, client)
+	createReq, created := adminCreateUser(t, client, adminH)
 
 	t.Run("admin sets quota and resets password without the current password", func(t *testing.T) {
 		const newPassword = "An0therSecretPassw0rd!"
 		quota := int64(12345)
-		newPass := newPassword
-		updated, err := client.UpdateProfile(adminH, sdk.UpdateProfileRequest{ID: created.ID, Quota: &quota, Password: &newPass})
+		updated, err := client.UpdateProfile(adminH, sdk.UpdateProfileRequest{ID: created.ID, Quota: &quota, Password: ptr(newPassword)})
 		if err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
 		if updated.Quota != quota {
 			t.Errorf("quota = %d, want %d", updated.Quota, quota)
 		}
-		_, err = uaTryLogin(client, sdk.LoginRequest{Email: email, Password: uaPassword}, false)
+		_, err = uaTryLogin(t, client, sdk.LoginRequest{Email: createReq.Email, Password: uaPassword}, false)
 		wantStatus(t, "Login with the old password", err, http.StatusUnauthorized)
-		_, h := uaLogin(t, client, email, newPassword, false)
+		_, h := uaLogin(t, client, createReq.Email, newPassword, false)
 		logout(t, client, h)
 	})
 
@@ -692,18 +710,31 @@ func TestAdminUserManagement(t *testing.T) {
 			t.Fatalf("demote: user = %+v, err = %v", demoted, err)
 		}
 	})
+}
 
-	t.Run("password reset for an unknown user is not found", func(t *testing.T) {
-		err := client.AdminSendPasswordReset(adminH, "999999999")
-		wantStatus(t, "AdminSendPasswordReset", err, http.StatusNotFound)
-	})
+func TestAdminSendPasswordReset(t *testing.T) {
+	t.Parallel()
+	client := testClient(t)
+	adminH := uaAdmin(t, client)
+	_, created := adminCreateUser(t, client, adminH)
 
-	t.Run("password reset for a non numeric user id is a bad request", func(t *testing.T) {
-		err := client.AdminSendPasswordReset(adminH, "abc")
-		wantStatus(t, "AdminSendPasswordReset", err, http.StatusBadRequest)
-	})
+	tests := []struct {
+		name   string
+		userID string
+		status int
+	}{
+		{name: "unknown user is not found", userID: "999999999", status: http.StatusNotFound},
+		{name: "non numeric user id is a bad request", userID: "abc", status: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			wantStatus(t, "AdminSendPasswordReset", client.AdminSendPasswordReset(adminH, tt.userID), tt.status)
+		})
+	}
 
-	t.Run("password reset reports unconfigured email as unavailable", func(t *testing.T) {
+	t.Run("unconfigured email is reported as unavailable", func(t *testing.T) {
+		t.Parallel()
 		err := client.AdminSendPasswordReset(adminH, strconv.FormatInt(created.ID, 10))
 		if err == nil {
 			return // email is configured on this server

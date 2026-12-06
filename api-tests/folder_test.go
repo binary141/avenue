@@ -1,30 +1,10 @@
 package apitests
 
 import (
-	"net/http"
 	"testing"
 
 	"avenue/backend/sdk"
 )
-
-// findItem returns the item named name (of the given type) in items, or nil.
-func findItem(items []sdk.FolderItem, itemType, name string) *sdk.FolderItem {
-	for i := range items {
-		if items[i].Type == itemType && items[i].Name == name {
-			return &items[i]
-		}
-	}
-	return nil
-}
-
-func listRoot(t *testing.T, client *sdk.Client, h http.Header) []sdk.FolderItem {
-	t.Helper()
-	contents, err := client.ListFolderContents(h, "", sdk.ListOptions{Page: 1, Limit: 200})
-	if err != nil {
-		t.Fatalf("ListFolderContents: %v", err)
-	}
-	return contents.Items
-}
 
 func TestFolderLifecycle(t *testing.T) {
 	t.Parallel()

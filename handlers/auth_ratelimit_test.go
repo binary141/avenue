@@ -5,11 +5,19 @@ import (
 	"time"
 )
 
+const (
+	limiterTestWindow  = 100 * time.Millisecond
+	limiterTestTimeout = 2 * time.Second
+	limiterTestPoll    = 10 * time.Millisecond
+	// Generous multiple of the window: slow CI must not flake, but a lockout
+	// extended by rejected attempts would be far longer.
+	limiterMaxLockoutWindows = 10
+)
+
 func TestSlidingWindowLimiterWindowExpiry(t *testing.T) {
 	t.Parallel()
 
-	const window = 50 * time.Millisecond
-	l := newSlidingWindowLimiter(1, window)
+	l := newSlidingWindowLimiter(1, limiterTestWindow)
 
 	if !l.allow("a") {
 		t.Fatal("first attempt should be allowed")
@@ -18,20 +26,13 @@ func TestSlidingWindowLimiterWindowExpiry(t *testing.T) {
 		t.Fatal("second attempt inside the window should be rejected")
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for !l.allow("a") {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out after 2s waiting for the window to expire and allow a new attempt")
-		}
-		time.Sleep(window / 5)
-	}
+	eventually(t, limiterTestTimeout, limiterTestPoll, "the window to expire and allow a new attempt", func() bool { return l.allow("a") })
 }
 
 func TestSlidingWindowLimiterRejectedAttemptsAreNotRecorded(t *testing.T) {
 	t.Parallel()
 
-	const window = 100 * time.Millisecond
-	l := newSlidingWindowLimiter(1, window)
+	l := newSlidingWindowLimiter(1, limiterTestWindow)
 
 	if !l.allow("a") {
 		t.Fatal("first attempt should be allowed")
@@ -39,15 +40,9 @@ func TestSlidingWindowLimiterRejectedAttemptsAreNotRecorded(t *testing.T) {
 	// Hammering while limited must not extend the lockout: only the first
 	// (allowed) attempt counts, so the key frees up one window after it.
 	start := time.Now()
-	deadline := start.Add(2 * time.Second)
-	for !l.allow("a") {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out after 2s: rejected attempts appear to extend the lockout")
-		}
-		time.Sleep(window / 10)
-	}
-	if elapsed := time.Since(start); elapsed > 10*window {
-		t.Errorf("lockout lasted %v, want about %v", elapsed, window)
+	eventually(t, limiterTestTimeout, limiterTestPoll, "the key to free up (rejected attempts may be extending the lockout)", func() bool { return l.allow("a") })
+	if elapsed := time.Since(start); elapsed > limiterMaxLockoutWindows*limiterTestWindow {
+		t.Errorf("lockout lasted %v, want about %v", elapsed, limiterTestWindow)
 	}
 }
 

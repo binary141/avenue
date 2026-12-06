@@ -1,11 +1,8 @@
 package handlers
 
 import (
-	"errors"
 	"strings"
 	"testing"
-
-	"avenue/backend/sdk"
 )
 
 func TestSanitizeZipComponent(t *testing.T) {
@@ -58,58 +55,6 @@ func TestSanitizeZipPath(t *testing.T) {
 				if part == ".." || part == "." || part == "" {
 					t.Errorf("sanitizeZipPath(%q) = %q still has an unsafe element %q", tt.in, got, part)
 				}
-			}
-		})
-	}
-}
-
-func TestValidateProfileUpdateSentinels(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name          string
-		callerID      string
-		callerIsAdmin bool
-		req           sdk.UpdateProfileRequest
-		emailConflict bool
-		hasOtherAdmin bool
-		want          error
-	}{
-		{
-			name:     "non-admin editing someone else is forbidden",
-			callerID: "1",
-			req:      sdk.UpdateProfileRequest{ID: 2, FirstName: ptr("Ada")},
-			want:     errEditOtherUserForbidden,
-		},
-		{
-			name:          "email conflict",
-			callerID:      "1",
-			req:           sdk.UpdateProfileRequest{ID: 1, Email: ptr("taken@example.com")},
-			emailConflict: true,
-			want:          errEmailExists,
-		},
-		{
-			name:          "demoting the last admin",
-			callerID:      "1",
-			callerIsAdmin: true,
-			req:           sdk.UpdateProfileRequest{ID: 1, IsAdmin: ptr(false)},
-			want:          errLastAdmin,
-		},
-		{
-			name:          "demoting an admin when another exists is fine",
-			callerID:      "1",
-			callerIsAdmin: true,
-			hasOtherAdmin: true,
-			req:           sdk.UpdateProfileRequest{ID: 1, IsAdmin: ptr(false)},
-			want:          nil,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := validateProfileUpdate(tt.callerID, tt.callerIsAdmin, tt.req, tt.emailConflict, tt.hasOtherAdmin)
-			if !errors.Is(err, tt.want) {
-				t.Errorf("err = %v, want %v", err, tt.want)
 			}
 		})
 	}

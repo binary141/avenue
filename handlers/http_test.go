@@ -13,93 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestExtractSessionToken(t *testing.T) {
-	tests := []struct {
-		name       string
-		authHeader string
-		queryToken string
-		wantToken  string
-		wantOK     bool
-	}{
-		{
-			name:       "valid authorization header",
-			authHeader: "Token abc123",
-			queryToken: "",
-			wantToken:  "abc123",
-			wantOK:     true,
-		},
-		{
-			name:       "falls back to query token when header empty",
-			authHeader: "",
-			queryToken: "xyz789",
-			wantToken:  "xyz789",
-			wantOK:     true,
-		},
-		{
-			name:       "header takes precedence over query token",
-			authHeader: "Token abc123",
-			queryToken: "xyz789",
-			wantToken:  "abc123",
-			wantOK:     true,
-		},
-		{
-			name:       "no header and no query token",
-			authHeader: "",
-			queryToken: "",
-			wantToken:  "",
-			wantOK:     false,
-		},
-		{
-			name:       "malformed header missing Token prefix",
-			authHeader: "Bearer abc123",
-			queryToken: "",
-			wantToken:  "",
-			wantOK:     false,
-		},
-		{
-			name:       "header with only the Token prefix and no token",
-			authHeader: "Token ",
-			queryToken: "",
-			wantToken:  "",
-			wantOK:     true,
-		},
-		{
-			name:       "header containing the literal 'Token ' twice",
-			authHeader: "Token Token abc123",
-			queryToken: "",
-			wantToken:  "",
-			wantOK:     false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			token, ok := extractSessionToken(tt.authHeader, tt.queryToken)
-			if ok != tt.wantOK {
-				t.Errorf("ok = %v, want %v", ok, tt.wantOK)
-			}
-			if token != tt.wantToken {
-				t.Errorf("token = %q, want %q", token, tt.wantToken)
-			}
-		})
-	}
-}
-
-func init() {
-	gin.SetMode(gin.TestMode)
-}
-
-func newTestContext(method, target string, header http.Header) (*gin.Context, *httptest.ResponseRecorder) {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(method, target, nil)
-	for k, v := range header {
-		c.Request.Header[k] = v
-	}
-	return c, w
-}
-
 func TestRequestSessionToken(t *testing.T) {
 	t.Parallel()
 
@@ -124,6 +37,8 @@ func TestRequestSessionToken(t *testing.T) {
 		{name: "malformed header falls back to cookie", target: "/x", header: "Bearer nope", cookie: sessionCookie, wantToken: "cookie-token", wantOK: true},
 		{name: "empty cookie value rejected", target: "/x", cookie: &http.Cookie{Name: string(shared.SESSIONCOOKIENAME), Value: ""}, wantOK: false},
 		{name: "unrelated cookie ignored", target: "/x", cookie: &http.Cookie{Name: "other", Value: "v"}, wantOK: false},
+		{name: "header with only the Token prefix yields an empty token", target: "/x", header: "Token ", wantOK: true},
+		{name: "header repeating the Token prefix", target: "/x", header: "Token Token abc123", wantOK: false},
 		{name: "nothing supplied", target: "/x", wantOK: false},
 		{name: "malformed header and nothing else", target: "/x", header: "Bearer nope", wantOK: false},
 	}
@@ -131,7 +46,7 @@ func TestRequestSessionToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			c, _ := newTestContext(http.MethodGet, tt.target, nil)
+			c, _ := newTestContext(http.MethodGet, tt.target, "", "", nil)
 			if tt.header != "" {
 				c.Request.Header.Set(authHeader, tt.header)
 			}
@@ -171,7 +86,7 @@ func TestSessionCheckRejectsWithoutCredentials(t *testing.T) {
 			reached := false
 
 			r := gin.New()
-			r.GET("/v1/ping", s.sessionCheck, func(c *gin.Context) { reached = true })
+			r.GET("/v1/ping", s.sessionCheck(false), func(c *gin.Context) { reached = true })
 
 			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
 			if tt.header != "" {
@@ -244,7 +159,7 @@ func TestPingHandler(t *testing.T) {
 	t.Parallel()
 
 	s := &Server{}
-	c, w := newTestContext(http.MethodGet, "/ping", nil)
+	c, w := newTestContext(http.MethodGet, "/ping", "", "", nil)
 	s.pingHandler(c)
 
 	if w.Code != http.StatusOK {
@@ -263,7 +178,7 @@ func TestAuthenticationHelpersRejectMissingToken(t *testing.T) {
 	t.Parallel()
 
 	s := &Server{}
-	c, _ := newTestContext(http.MethodGet, "/x", nil)
+	c, _ := newTestContext(http.MethodGet, "/x", "", "", nil)
 
 	if id, ok := s.getAuthenticatedUserID(c); ok || id != 0 {
 		t.Errorf("getAuthenticatedUserID() = (%d, %v), want (0, false)", id, ok)
@@ -318,6 +233,7 @@ func TestSetupRoutesCORS(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestSetupRoutesPublicAndSecuredRoutes(t *testing.T) {
 	s := newRoutedServer(t, "http://allowed.example")
 	t.Setenv("ENABLE_FILE_SHARING", "false")
@@ -355,6 +271,7 @@ func TestSetupRoutesPublicAndSecuredRoutes(t *testing.T) {
 // ServeUI is handed an embed.FS compiled in only under the "prod" tag; a zero
 // value stands in for a build whose dist/ is missing, exercising the error
 // paths that must answer instead of panicking.
+// Not parallel: t.Setenv mutates process environment.
 func TestServeUIWithMissingAssets(t *testing.T) {
 	s := newRoutedServer(t, "http://allowed.example")
 	s.ServeUI(embed.FS{})
@@ -379,6 +296,7 @@ func TestServeUIWithMissingAssets(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Setenv mutates process environment.
 func TestSetupServerJailsUploadDir(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("UPLOAD_DIR", dir)
@@ -395,39 +313,10 @@ func TestSetupServerJailsUploadDir(t *testing.T) {
 	}
 }
 
-func TestRequestSessionTokenQueryParam(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name            string
-		allowQueryToken bool
-		wantOK          bool
-	}{
-		{name: "query token ignored when not allowed", allowQueryToken: false, wantOK: false},
-		{name: "query token accepted when allowed", allowQueryToken: true, wantOK: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodGet, "/?token=abc", nil)
-
-			_, ok := requestSessionToken(c, tt.allowQueryToken)
-			if ok != tt.wantOK {
-				t.Errorf("ok = %v, want %v", ok, tt.wantOK)
-			}
-		})
-	}
-}
-
 func TestAdminRequiredWithoutUserIsUnauthorized(t *testing.T) {
 	t.Parallel()
 
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodGet, "/users", nil)
+	c, w := newTestContext(http.MethodGet, "/users", "", "", nil)
 
 	(&Server{}).adminRequired(c)
 

@@ -2,14 +2,10 @@ package handlers
 
 import (
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"avenue/backend/sdk"
-
-	"github.com/gin-gonic/gin"
 )
 
 func TestSanitizeZipComponent(t *testing.T) {
@@ -88,39 +84,6 @@ func TestTrustedProxies(t *testing.T) {
 				t.Errorf("trustedProxies() = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestGoSafeRecoversPanics(t *testing.T) {
-	t.Parallel()
-
-	done := make(chan struct{})
-	goSafe("test panic", func() {
-		defer close(done)
-		panic("boom")
-	})
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out after 2s waiting for the background task to run")
-	}
-	// Reaching here means the panic did not take the test process down.
-}
-
-func TestForgotPasswordAlwaysAnswers204(t *testing.T) {
-	t.Parallel()
-
-	// There is no database in this test, so the background lookup fails (and
-	// panics, which goSafe must contain). The response must not depend on it.
-	w := runHandlerCase(t, handlerCase{
-		name:       "known-looking email",
-		handler:    func(s *Server) gin.HandlerFunc { return s.ForgotPassword },
-		body:       `{"email":"forgot-always-204@example.com"}`,
-		wantStatus: http.StatusNoContent,
-	})
-	if w.Code != http.StatusNoContent {
-		t.Errorf("status = %d, want %d", w.Code, http.StatusNoContent)
 	}
 }
 

@@ -71,7 +71,7 @@ func (s *Server) ForgotPassword(c *gin.Context) {
 	}
 
 	if forgotPasswordIPLimiter.allow(c.ClientIP()) && forgotPasswordEmailLimiter.allow(normalizeEmailKey(req.Email)) {
-		goSafe("forgot password", func() { sendForgotPasswordEmail(req.Email) })
+		go sendForgotPasswordEmail(req.Email)
 	}
 
 	c.Status(http.StatusNoContent)

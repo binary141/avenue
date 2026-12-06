@@ -212,7 +212,7 @@ func (s *Server) Register(c *gin.Context) {
 	}
 
 	userEmail := u.Email
-	goSafe("register welcome email", func() {
+	go func() {
 		if err := email.Send(email.Message{
 			To:      userEmail,
 			Subject: "Welcome to Avenue",
@@ -220,7 +220,7 @@ func (s *Server) Register(c *gin.Context) {
 		}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
 			logger.Errorf("email(register): %v", err)
 		}
-	})
+	}()
 
 	c.JSON(http.StatusCreated, u)
 }
@@ -331,7 +331,7 @@ func (s *Server) CreateUser(c *gin.Context) {
 	logger.Infof("new user created: id=%d", nu.ID)
 
 	if req.SendEmail {
-		goSafe("invite email", func() { sendInviteEmail(nu.ID, nu.Email, baseURL) })
+		go sendInviteEmail(nu.ID, nu.Email, baseURL)
 	}
 
 	// todo allow pagination

@@ -261,18 +261,14 @@ func (s *Server) CreateUser(c *gin.Context) {
 
 	if req.SendEmail {
 		// Capture request fields before entering the goroutine — gin may recycle the context.
-		scheme := "https"
-		if c.Request.TLS == nil {
-			scheme = "http"
-		}
-		host := c.Request.Host
-		go func(userID int64, userEmail, scheme, host string) {
+		baseURL := requestBaseURL(c)
+		go func(userID int64, userEmail, baseURL string) {
 			token, err := db.CreatePasswordResetToken(userID)
 			if err != nil {
 				logger.Errorf("email(user created): create reset token: %v", err)
 				return
 			}
-			setPasswordURL := scheme + "://" + host + "/reset-password?token=" + token
+			setPasswordURL := resetPasswordURL(baseURL, token)
 			if err := email.Send(email.Message{
 				To:      userEmail,
 				Subject: "Your Avenue account has been created",
@@ -281,7 +277,7 @@ func (s *Server) CreateUser(c *gin.Context) {
 			}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
 				logger.Errorf("email(user created): %v", err)
 			}
-		}(nu.ID, nu.Email, scheme, host)
+		}(nu.ID, nu.Email, baseURL)
 	}
 
 	// todo allow pagination
@@ -311,10 +307,8 @@ func (s *Server) GetUsers(c *gin.Context) {
 }
 
 func (s *Server) GetProfile(c *gin.Context) {
-	ctx := c.Request.Context()
-	userID, err := shared.GetUserIDFromContext(ctx)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", fmt.Errorf("user id not found: %w", err))
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -359,10 +353,8 @@ func validateProfileUpdate(callerID string, callerIsAdmin bool, req sdk.UpdatePr
 }
 
 func (s *Server) UpdateProfile(c *gin.Context) {
-	ctx := c.Request.Context()
-	userID, err := shared.GetUserIDFromContext(ctx)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -454,9 +446,8 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 
 func (s *Server) UpdatePassword(c *gin.Context) {
 	ctx := c.Request.Context()
-	userID, err := shared.GetUserIDFromContext(ctx)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 

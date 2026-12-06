@@ -45,10 +45,28 @@ func computeUploadLimit(quota, used, envMax int64) (limit int64, overQuota bool)
 	return envMax, false
 }
 
+// abortUpload rolls back a partially written upload: it closes dst (when
+// non-nil), removes the blob at dstPath (when set), and deletes the file
+// record. If the record can't be deleted it writes the 500 response and
+// returns false; on true the caller still writes its own error response.
+func (s *Server) abortUpload(c *gin.Context, dst io.Closer, dstPath, fileID, userID string) bool {
+	if dst != nil {
+		_ = dst.Close()
+	}
+	if dstPath != "" {
+		_ = s.fs.Remove(dstPath)
+	}
+	if err := db.DeleteFile(fileID, userID); err != nil {
+		logger.Errorf("delete file: %v", err)
+		respond(c, http.StatusInternalServerError, "could not delete file in db", err)
+		return false
+	}
+	return true
+}
+
 func (s *Server) Upload(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -186,10 +204,7 @@ func (s *Server) Upload(c *gin.Context) {
 			dstPath := shared.BlobPath(fileID)
 			dst, err := s.fs.Create(dstPath)
 			if err != nil {
-				deleteErr := db.DeleteFile(fileID, userID)
-				if deleteErr != nil {
-					logger.Errorf("delete file: %v", deleteErr)
-					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
+				if !s.abortUpload(c, nil, "", fileID, userID) {
 					return
 				}
 
@@ -203,12 +218,7 @@ func (s *Server) Upload(c *gin.Context) {
 			r := bytes.NewReader(buf)
 			written, err := io.Copy(mw, r)
 			if err != nil {
-				dst.Close()
-				_ = s.fs.Remove(dstPath)
-				deleteErr := db.DeleteFile(fileID, userID)
-				if deleteErr != nil {
-					logger.Errorf("delete file: %v", deleteErr)
-					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
+				if !s.abortUpload(c, dst, dstPath, fileID, userID) {
 					return
 				}
 
@@ -219,12 +229,7 @@ func (s *Server) Upload(c *gin.Context) {
 
 			written, err = io.Copy(mw, part)
 			if err != nil {
-				dst.Close()
-				_ = s.fs.Remove(dstPath)
-				deleteErr := db.DeleteFile(fileID, userID)
-				if deleteErr != nil {
-					logger.Errorf("delete file: %v", deleteErr)
-					respond(c, http.StatusInternalServerError, "could not delete file in db", deleteErr)
+				if !s.abortUpload(c, dst, dstPath, fileID, userID) {
 					return
 				}
 
@@ -300,9 +305,8 @@ func (s *Server) Upload(c *gin.Context) {
 }
 
 func (s *Server) ListFiles(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -315,9 +319,8 @@ func (s *Server) ListFiles(c *gin.Context) {
 }
 
 func (s *Server) SearchFiles(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -336,9 +339,8 @@ func (s *Server) SearchFiles(c *gin.Context) {
 }
 
 func (s *Server) MoveFile(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -376,9 +378,8 @@ func (s *Server) MoveFile(c *gin.Context) {
 }
 
 func (s *Server) UpdateFileName(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -415,9 +416,8 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 }
 
 func (s *Server) GetFile(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -469,9 +469,8 @@ func (s *Server) GetFile(c *gin.Context) {
 // client. Files are read from disk and written into the zip one at a time
 // so the archive is never buffered in memory or on disk before sending.
 func (s *Server) DownloadFilesZip(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -514,43 +513,11 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 		files = append(files, file)
 	}
 
-	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", `attachment; filename="download.zip"`)
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
-	c.Status(http.StatusOK)
-	c.Writer.Flush()
-
-	zw := zip.NewWriter(c.Writer)
-	defer func() {
-		_ = zw.Close()
-	}()
-
-	names := make(map[string]int)
+	entries := make([]zipEntry, 0, len(files))
 	for _, file := range files {
-		path := shared.BlobPath(file.UUID)
-		fileData, err := s.fs.Open(path)
-		if err != nil {
-			logger.Errorf("error opening file %s for zip download: %s", file.UUID, err.Error())
-			continue
-		}
-
-		entryWriter, err := zw.CreateHeader(&zip.FileHeader{
-			Name:     uniqueZipEntryName(names, file.Name),
-			Method:   zip.Deflate,
-			Modified: file.CreatedAt,
-		})
-		if err != nil {
-			_ = fileData.Close()
-			logger.Errorf("error creating zip entry for %s: %s", file.UUID, err.Error())
-			continue
-		}
-
-		if _, err := io.Copy(entryWriter, fileData); err != nil {
-			logger.Errorf("error writing file %s to zip: %s", file.UUID, err.Error())
-		}
-		_ = fileData.Close()
+		entries = append(entries, zipEntry{Name: file.Name, UUID: file.UUID, Modified: file.CreatedAt})
 	}
+	s.streamZip(c, `attachment; filename="download.zip"`, entries)
 }
 
 // downloadFolderZip streams a zip archive of every file nested under
@@ -575,8 +542,27 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 		return
 	}
 
+	zipEntries := make([]zipEntry, 0, len(entries))
+	for _, entry := range entries {
+		zipEntries = append(zipEntries, zipEntry{Name: entry.DirPath + "/" + entry.Name, UUID: entry.UUID, Modified: entry.CreatedAt})
+	}
+	s.streamZip(c, contentDispositionAttachment(folder.Name+".zip"), zipEntries)
+}
+
+// zipEntry is one file to place in a streamed zip archive.
+type zipEntry struct {
+	Name     string // path inside the archive
+	UUID     string // blob to read the contents from
+	Modified time.Time
+}
+
+// streamZip writes the zip response headers and then streams each entry's
+// blob into the archive one at a time, so nothing is buffered. Once headers
+// are sent the status can't change, so entries that fail are logged and
+// skipped.
+func (s *Server) streamZip(c *gin.Context, contentDisposition string, entries []zipEntry) {
 	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", contentDispositionAttachment(folder.Name+".zip"))
+	c.Header("Content-Disposition", contentDisposition)
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
 	c.Status(http.StatusOK)
@@ -589,17 +575,16 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 
 	names := make(map[string]int)
 	for _, entry := range entries {
-		path := shared.BlobPath(entry.UUID)
-		fileData, err := s.fs.Open(path)
+		fileData, err := s.fs.Open(shared.BlobPath(entry.UUID))
 		if err != nil {
-			logger.Errorf("error opening file %s for folder zip download: %s", entry.UUID, err.Error())
+			logger.Errorf("error opening file %s for zip download: %s", entry.UUID, err.Error())
 			continue
 		}
 
 		entryWriter, err := zw.CreateHeader(&zip.FileHeader{
-			Name:     uniqueZipEntryName(names, entry.DirPath+"/"+entry.Name),
+			Name:     uniqueZipEntryName(names, entry.Name),
 			Method:   zip.Deflate,
-			Modified: entry.CreatedAt,
+			Modified: entry.Modified,
 		})
 		if err != nil {
 			_ = fileData.Close()
@@ -633,9 +618,8 @@ func uniqueZipEntryName(seen map[string]int, name string) string {
 // usage is untouched until the file is purged. Use RestoreFile to undo, or
 // PurgeFile to permanently delete it.
 func (s *Server) DeleteFile(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -646,7 +630,7 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	if err = db.TrashFileForUser(c.Param("fileID"), userID); err != nil {
+	if err := db.TrashFileForUser(c.Param("fileID"), userID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "file not found in db", err)
 			return
@@ -679,13 +663,12 @@ func trashRestoreResponse(userID, message string) (sdk.V1RestoreResponse, error)
 
 // RestoreFile restores a trashed file.
 func (s *Server) RestoreFile(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
-	if err = db.RestoreFileForUser(c.Param("fileID"), userID); err != nil {
+	if err := db.RestoreFileForUser(c.Param("fileID"), userID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "file not found in trash", err)
 			return
@@ -707,9 +690,8 @@ func (s *Server) RestoreFile(c *gin.Context) {
 // PurgeFile permanently deletes a trashed file: removes its blob from disk,
 // deletes the db record, and reconciles quota usage.
 func (s *Server) PurgeFile(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -724,11 +706,7 @@ func (s *Server) PurgeFile(c *gin.Context) {
 		return
 	}
 
-	if err = s.fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-		logger.Errorf("purge file: remove blob %s: %v", f.UUID, err)
-	}
-
-	if err = db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
+	if err = sweeper.ReleasePurgedFile(s.fs, *f); err != nil {
 		respond(c, http.StatusInternalServerError, "could not update user quota usage", err)
 		return
 	}
@@ -738,9 +716,8 @@ func (s *Server) PurgeFile(c *gin.Context) {
 
 // ListTrash lists the files and folders the user has trashed.
 func (s *Server) ListTrash(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -786,9 +763,8 @@ func (s *Server) ListTrash(c *gin.Context) {
 
 // EmptyTrash permanently deletes everything the user has trashed.
 func (s *Server) EmptyTrash(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -803,11 +779,8 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 			logger.Errorf("empty trash: purge file %s: %v", f.UUID, err)
 			continue
 		}
-		if err := s.fs.Remove(shared.BlobPath(purged.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-			logger.Errorf("empty trash: remove blob %s: %v", purged.UUID, err)
-		}
-		if err := db.UpdateUsage(purged.CreatedBy, -purged.FileSize); err != nil {
-			logger.Errorf("empty trash: update usage for user %d: %v", purged.CreatedBy, err)
+		if err := sweeper.ReleasePurgedFile(s.fs, *purged); err != nil {
+			logger.Errorf("empty trash: %v", err)
 		}
 	}
 
@@ -823,11 +796,8 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 			continue
 		}
 		for _, f := range purgedFiles {
-			if err := s.fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-				logger.Errorf("empty trash: remove blob %s: %v", f.UUID, err)
-			}
-			if err := db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
-				logger.Errorf("empty trash: update usage for user %d: %v", f.CreatedBy, err)
+			if err := sweeper.ReleasePurgedFile(s.fs, f); err != nil {
+				logger.Errorf("empty trash: %v", err)
 			}
 		}
 	}

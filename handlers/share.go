@@ -16,9 +16,8 @@ import (
 )
 
 func (s *Server) CreateShareLink(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -77,9 +76,8 @@ func (s *Server) GetShareLinkMeta(c *gin.Context) {
 }
 
 func (s *Server) ListFileShares(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -93,16 +91,13 @@ func (s *Server) ListFileShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
 func (s *Server) ListUserShares(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -111,16 +106,13 @@ func (s *Server) ListUserShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareLinkWithFileName{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
 func (s *Server) ListExpiredUserShares(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -129,16 +121,13 @@ func (s *Server) ListExpiredUserShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareLinkWithFileName{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
 func (s *Server) RevokeShareLink(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 

@@ -9,15 +9,14 @@ import (
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
 	"avenue/backend/shared"
+	"avenue/backend/sweeper"
 
 	"github.com/gin-gonic/gin"
-	"github.com/spf13/afero"
 )
 
 func (s *Server) CreateFolder(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 	var req sdk.CreateFolderRequest
@@ -44,7 +43,7 @@ func (s *Server) CreateFolder(c *gin.Context) {
 		parentID = parentFolder.ID
 	}
 
-	_, err = db.CreateFolder(&sdk.Folder{
+	_, err := db.CreateFolder(&sdk.Folder{
 		Name:     req.Name,
 		OwnerID:  ownerIDInt,
 		ParentID: parentID,
@@ -59,9 +58,8 @@ func (s *Server) CreateFolder(c *gin.Context) {
 // DeleteFolder moves a folder, and everything nested inside it, to the
 // trash. Use RestoreFolder to undo, or PurgeFolder to permanently delete it.
 func (s *Server) DeleteFolder(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -73,7 +71,7 @@ func (s *Server) DeleteFolder(c *gin.Context) {
 		return
 	}
 
-	err = db.TrashFolder(folderID, userID)
+	err := db.TrashFolder(folderID, userID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "folder not found in db", err)
@@ -90,9 +88,8 @@ func (s *Server) DeleteFolder(c *gin.Context) {
 // BulkDelete moves a batch of files and folders to the trash in a single
 // request, instead of requiring one DELETE call per item.
 func (s *Server) BulkDelete(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -118,9 +115,8 @@ func (s *Server) BulkDelete(c *gin.Context) {
 // BulkRestore restores a batch of trashed files and folders in a single
 // request, instead of requiring one restore call per item.
 func (s *Server) BulkRestore(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -152,9 +148,8 @@ func (s *Server) BulkRestore(c *gin.Context) {
 // BulkMove moves a batch of files and folders to a new parent folder in a
 // single request, instead of requiring one move call per item.
 func (s *Server) BulkMove(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -190,13 +185,12 @@ func (s *Server) BulkMove(c *gin.Context) {
 
 // RestoreFolder restores a trashed folder and everything nested inside it.
 func (s *Server) RestoreFolder(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
-	err = db.RestoreFolder(c.Param("folderID"), userID)
+	err := db.RestoreFolder(c.Param("folderID"), userID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "folder not found in trash", err)
@@ -219,9 +213,8 @@ func (s *Server) RestoreFolder(c *gin.Context) {
 // PurgeFolder permanently deletes a trashed folder and everything nested
 // inside it, removing file blobs from disk and reconciling quota usage.
 func (s *Server) PurgeFolder(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -237,11 +230,8 @@ func (s *Server) PurgeFolder(c *gin.Context) {
 	}
 
 	for _, f := range purgedFiles {
-		if err := s.fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-			logger.Errorf("purge folder: remove file blob %s: %v", f.UUID, err)
-		}
-		if err := db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
-			logger.Errorf("purge folder: update usage for user %d: %v", f.CreatedBy, err)
+		if err := sweeper.ReleasePurgedFile(s.fs, f); err != nil {
+			logger.Errorf("purge folder: %v", err)
 		}
 	}
 
@@ -249,9 +239,8 @@ func (s *Server) PurgeFolder(c *gin.Context) {
 }
 
 func (s *Server) UpdateFolderName(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -311,9 +300,8 @@ func buildBreadcrumbs(folderID string, folderParents []sdk.Folder) []sdk.Breadcr
 }
 
 func (s *Server) ListFolderContents(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 

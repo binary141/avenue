@@ -34,6 +34,21 @@ func forgotPasswordHTML(resetURL string) string {
 	return buf.String()
 }
 
+// requestBaseURL returns the scheme and host the client used to reach this
+// server, for building links back to it. Read it before handing off to a
+// goroutine, since gin may recycle the context.
+func requestBaseURL(c *gin.Context) string {
+	scheme := "https"
+	if c.Request.TLS == nil {
+		scheme = "http"
+	}
+	return scheme + "://" + c.Request.Host
+}
+
+func resetPasswordURL(baseURL, token string) string {
+	return baseURL + "/reset-password?token=" + token
+}
+
 func (s *Server) ForgotPassword(c *gin.Context) {
 	var req sdk.ForgotPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -70,11 +85,7 @@ func (s *Server) ForgotPassword(c *gin.Context) {
 		return
 	}
 
-	scheme := "https"
-	if c.Request.TLS == nil {
-		scheme = "http"
-	}
-	resetURL := scheme + "://" + c.Request.Host + "/reset-password?token=" + token
+	resetURL := resetPasswordURL(requestBaseURL(c), token)
 
 	if err := email.Send(email.Message{
 		To:      user.Email,
@@ -159,11 +170,7 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 		return
 	}
 
-	scheme := "https"
-	if c.Request.TLS == nil {
-		scheme = "http"
-	}
-	resetURL := scheme + "://" + c.Request.Host + "/reset-password?token=" + token
+	resetURL := resetPasswordURL(requestBaseURL(c), token)
 
 	if err := email.Send(email.Message{
 		To:      target.Email,

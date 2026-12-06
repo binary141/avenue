@@ -55,14 +55,12 @@ func parseContentRange(header string) (start, end, total int64, err error) {
 // checks the single-shot upload does, up front, since the client is about to
 // commit to sending the whole file.
 func (s *Server) InitUpload(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
-	userIDInt, err := strconv.ParseInt(userID, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userIDInt, ok := requestUserIDInt(c)
+	if !ok {
 		return
 	}
 
@@ -165,14 +163,8 @@ func (s *Server) UploadStatus(c *gin.Context) {
 // doesn't exist (already completed, expired and swept, or belongs to someone
 // else).
 func (s *Server) loadUploadSession(c *gin.Context) (int64, *db.UploadSession, bool) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
-		return 0, nil, false
-	}
-	userIDInt, err := strconv.ParseInt(userID, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userIDInt, ok := requestUserIDInt(c)
+	if !ok {
 		return 0, nil, false
 	}
 

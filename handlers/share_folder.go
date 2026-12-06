@@ -22,9 +22,8 @@ import (
 
 // CreateFolderShareLink — POST /v1/folder/:folderID/share
 func (s *Server) CreateFolderShareLink(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -54,9 +53,8 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 
 // ListFolderShares — GET /v1/folder/:folderID/shares
 func (s *Server) ListFolderShares(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -70,17 +68,14 @@ func (s *Server) ListFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
 // ListUserFolderShares — GET /v1/folder-shares
 func (s *Server) ListUserFolderShares(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -89,17 +84,14 @@ func (s *Server) ListUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
 // ListExpiredUserFolderShares — GET /v1/folder-shares/expired
 func (s *Server) ListExpiredUserFolderShares(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -108,17 +100,14 @@ func (s *Server) ListExpiredUserFolderShares(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	if links == nil {
-		links = []sdk.ShareFolderLink{}
-	}
+	links = nonNil(links)
 	c.JSON(http.StatusOK, links)
 }
 
 // RevokeShareFolderLink — DELETE /v1/share/folder/:token
 func (s *Server) RevokeShareFolderLink(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -149,12 +138,8 @@ func (s *Server) GetSharedFolderContents(c *gin.Context) {
 		return
 	}
 
-	if files == nil {
-		files = []sdk.File{}
-	}
-	if folders == nil {
-		folders = []sdk.Folder{}
-	}
+	files = nonNil(files)
+	folders = nonNil(folders)
 
 	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
 		FolderName:  link.FolderName,
@@ -198,12 +183,8 @@ func (s *Server) BrowseSharedSubFolder(c *gin.Context) {
 		return
 	}
 
-	if files == nil {
-		files = []sdk.File{}
-	}
-	if folders == nil {
-		folders = []sdk.Folder{}
-	}
+	files = nonNil(files)
+	folders = nonNil(folders)
 
 	c.JSON(http.StatusOK, sdk.V1SharedFolderContentsResponse{
 		FolderName:  subFolder.Name,

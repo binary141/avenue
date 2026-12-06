@@ -9,7 +9,6 @@ import (
 
 	"avenue/backend/db"
 	"avenue/backend/sdk"
-	"avenue/backend/shared"
 
 	"github.com/gin-gonic/gin"
 )
@@ -31,9 +30,8 @@ func (s *Server) CreateFolderUserShare(c *gin.Context) {
 }
 
 func (s *Server) createUserShare(c *gin.Context, resourceType, resourceID string) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -104,9 +102,8 @@ func (s *Server) ListFolderUserShares(c *gin.Context) {
 }
 
 func (s *Server) listUserShares(c *gin.Context, resourceType, resourceID string) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -115,6 +112,7 @@ func (s *Server) listUserShares(c *gin.Context, resourceType, resourceID string)
 	}
 
 	var shares []sdk.UserShare
+	var err error
 	if resourceType == sdk.FolderItemTypeFolder {
 		shares, err = db.ListUserSharesForFolder(resourceID)
 	} else {
@@ -139,9 +137,8 @@ func requireResourceAccess(c *gin.Context, resourceType, resourceID, userID stri
 
 // UpdateUserShare changes a grant's role. Only the shared item's owner may.
 func (s *Server) UpdateUserShare(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -176,9 +173,8 @@ func (s *Server) UpdateUserShare(c *gin.Context) {
 // DeleteUserShare removes a grant: the shared item's owner revokes it, or the
 // grantee leaves the share.
 func (s *Server) DeleteUserShare(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 
@@ -203,9 +199,8 @@ func (s *Server) DeleteUserShare(c *gin.Context) {
 // ListSharedWithMe lists the files and folders other users have shared
 // directly with the caller.
 func (s *Server) ListSharedWithMe(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+	userID, ok := requestUserID(c)
+	if !ok {
 		return
 	}
 

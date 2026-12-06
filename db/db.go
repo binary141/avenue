@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"fmt"
 
 	"avenue/backend/logger"
@@ -43,12 +44,9 @@ func Connect() error {
 	dbname := shared.GetEnv("DB_DATABASE", "avenue")
 	sslMode := shared.GetEnv("DB_SSLMODE", defaultSSLMode)
 
-	user, err := requireEnvUnlessDev("DB_USER", "user")
-	if err != nil {
-		return fmt.Errorf("db: %w", err)
-	}
-	password, err := requireEnvUnlessDev("DB_PASSWORD", "secret")
-	if err != nil {
+	user, userErr := requireEnvUnlessDev("DB_USER", "user")
+	password, passwordErr := requireEnvUnlessDev("DB_PASSWORD", "secret")
+	if err := errors.Join(userErr, passwordErr); err != nil {
 		return fmt.Errorf("db: %w", err)
 	}
 
@@ -57,6 +55,7 @@ func Connect() error {
 		host, port, user, password, dbname, sslMode,
 	)
 
+	var err error
 	DB, err = sqlx.Open("postgres", dsn)
 	if err != nil {
 		return fmt.Errorf("db: open: %w", err)

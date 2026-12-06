@@ -86,7 +86,7 @@ func TestSessionCheckRejectsWithoutCredentials(t *testing.T) {
 			reached := false
 
 			r := gin.New()
-			r.GET("/v1/ping", s.sessionCheck, func(c *gin.Context) { reached = true })
+			r.GET("/v1/ping", s.sessionCheck(false), func(c *gin.Context) { reached = true })
 
 			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
 			if tt.header != "" {

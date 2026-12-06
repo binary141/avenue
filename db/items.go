@@ -66,23 +66,33 @@ func scanFolderItems(rows *sql.Rows) ([]sdk.FolderItem, error) {
 	return items, rows.Err()
 }
 
+// Column lists shared by every folder/file item query. Folders and files live
+// in different tables, so they are selected as separate UNION ALL branches
+// with the same column shape (see scanFolderItems) and sorted together.
+const (
+	folderItemSelect = `
+		SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
+		       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,
+		       f.owner_id, 0::BIGINT AS created_by, f.created_at, f.deleted_at
+		FROM folders f
+		WHERE `
+	fileItemSelect = `
+		SELECT 'file' AS item_type, fi.id, fi.uuid, fi.name, fi.extension, fi.mime_type,
+		       fi.file_size, fi.checksum, COALESCE(fi.parent_id, 0) AS parent_id,
+		       0::BIGINT AS owner_id, fi.created_by, fi.created_at, fi.deleted_at
+		FROM files fi
+		WHERE `
+)
+
 // ListFolderItems lists the folders and/or files directly inside parentID
-// (or the root, if parentID is "" or the root sentinel) that userID can see —
-// their own drive at the root, or anything inside a folder they own or that
-// has been shared with them — as a single deterministically-ordered,
-// paginated list — combining what were previously two separately-paginated
-// queries (ListChildFolder, ListChildFile) so a page boundary can't split
-// inconsistently between the two types. Folders are always grouped ahead of files — a fixed
-// "CASE WHEN item_type = 'folder' THEN 0 ELSE 1 END" leads the ORDER BY
-// regardless of sortDir — so the requested sortBy/sortDir only decide
-// ordering within each group. sortBy must already be validated by the
-// caller to be one of "name", "file_size", or "created_at"; sortBy/sortDir
-// are interpolated directly since placeholders can't parameterize ORDER BY,
-// and sortDir is a typed sdk.SortDirection so callers can't pass arbitrary
-// strings. A trailing "uuid ASC" tiebreak keeps LIMIT/OFFSET pagination
-// stable when the sort column has duplicate values. itemType filters the
-// result to just sdk.FolderItemTypeFolder or sdk.FolderItemTypeFile; an
-// empty string returns both, unioned as before.
+// (or the user's own root, if parentID is "" or the root sentinel) that
+// userID can see, as one paginated list so a page boundary can't split
+// inconsistently between the two types. Folders always come first; sortBy and
+// sortDir only order within each group, with a trailing "uuid ASC" tiebreak
+// so LIMIT/OFFSET pages stay stable. sortBy must be one of "name",
+// "file_size" or "created_at". ORDER BY can't be parameterized, so it is
+// built from orderByClause's allowlist. itemType limits the result to
+// sdk.FolderItemTypeFolder or sdk.FolderItemTypeFile; "" returns both.
 func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection, limit, offset int, itemType string) ([]sdk.FolderItem, error) {
 	sortClause, err := orderByClause(sortBy, folderItemSortColumns, sortDir)
 	if err != nil {
@@ -92,45 +102,19 @@ func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection,
 	includeFolders := itemType == "" || itemType == sdk.FolderItemTypeFolder
 	includeFiles := itemType == "" || itemType == sdk.FolderItemTypeFile
 
+	folderWhere := `f.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5) AND f.deleted_at IS NULL`
+	fileWhere := `fi.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5) AND fi.deleted_at IS NULL`
+	limitClause := ` LIMIT $3 OFFSET $4`
+	args := []any{parentID, userID, limit, offset, AccessViewer}
 	if parentID == "" || parentID == shared.ROOTFOLDERID {
-		folderQuery := `
-			SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
-			       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,
-			       f.owner_id, 0::BIGINT AS created_by, f.created_at, f.deleted_at
-			FROM folders f
-			WHERE f.parent_id IS NULL AND f.owner_id = $1::BIGINT AND f.deleted_at IS NULL`
-		fileQuery := `
-			SELECT 'file' AS item_type, fi.id, fi.uuid, fi.name, fi.extension, fi.mime_type,
-			       fi.file_size, fi.checksum, COALESCE(fi.parent_id, 0) AS parent_id,
-			       0::BIGINT AS owner_id, fi.created_by, fi.created_at, fi.deleted_at
-			FROM files fi
-			WHERE fi.parent_id IS NULL AND fi.created_by = $1::BIGINT AND fi.deleted_at IS NULL`
-
-		query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $2 OFFSET $3`
-		rows, err := DB.Query(query, userID, limit, offset)
-		if err != nil {
-			return nil, fmt.Errorf("unable to list folder items (parentID '%s', userID '%s', sortBy '%s', limit '%d', offset '%d'): %w", parentID, userID, sortBy, limit, offset, err)
-		}
-		return scanFolderItems(rows)
+		folderWhere = `f.parent_id IS NULL AND f.owner_id = $1::BIGINT AND f.deleted_at IS NULL`
+		fileWhere = `fi.parent_id IS NULL AND fi.created_by = $1::BIGINT AND fi.deleted_at IS NULL`
+		limitClause = ` LIMIT $2 OFFSET $3`
+		args = []any{userID, limit, offset}
 	}
 
-	folderQuery := `
-		SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
-		       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,
-		       f.owner_id, 0::BIGINT AS created_by, f.created_at, f.deleted_at
-		FROM folders f
-		WHERE f.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5)
-		  AND f.deleted_at IS NULL`
-	fileQuery := `
-		SELECT 'file' AS item_type, fi.id, fi.uuid, fi.name, fi.extension, fi.mime_type,
-		       fi.file_size, fi.checksum, COALESCE(fi.parent_id, 0) AS parent_id,
-		       0::BIGINT AS owner_id, fi.created_by, fi.created_at, fi.deleted_at
-		FROM files fi
-		WHERE fi.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5)
-		  AND fi.deleted_at IS NULL`
-
-	query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $3 OFFSET $4`
-	rows, err := DB.Query(query, parentID, userID, limit, offset, AccessViewer)
+	query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderItemSelect+folderWhere, fileItemSelect+fileWhere) + `) combined` + orderBy + limitClause
+	rows, err := DB.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("unable to list folder items (parentID '%s', userID '%s', sortBy '%s', limit '%d', offset '%d'): %w", parentID, userID, sortBy, limit, offset, err)
 	}

@@ -10,6 +10,7 @@ func ptr[T any](v T) *T { return &v }
 
 func TestValidateProfileUpdate(t *testing.T) {
 	t.Parallel()
+
 	tests := []struct {
 		name          string
 		callerID      string
@@ -107,6 +108,49 @@ func TestValidateProfileUpdate(t *testing.T) {
 			req:           sdk.UpdateProfileRequest{ID: 1, IsAdmin: ptr(false)},
 			hasOtherAdmin: false,
 			wantErr:       "",
+		},
+		{
+			name:          "email conflict flag is ignored when no email is being changed",
+			callerID:      "1",
+			req:           sdk.UpdateProfileRequest{ID: 1, FirstName: ptr("Ada")},
+			emailConflict: true,
+			wantErr:       "",
+		},
+		{
+			name:          "authorization is checked before the email conflict",
+			callerID:      "1",
+			req:           sdk.UpdateProfileRequest{ID: 2, Email: ptr("taken@example.com")},
+			emailConflict: true,
+			wantErr:       "only admin users can edit another user's information",
+		},
+		{
+			name:          "admin changing their own password still needs the current password",
+			callerID:      "1",
+			callerIsAdmin: true,
+			req:           sdk.UpdateProfileRequest{ID: 1, Password: ptr("newpassword123")},
+			wantErr:       "current password is required",
+		},
+		{
+			name:          "admin email conflict on another user is rejected",
+			callerID:      "1",
+			callerIsAdmin: true,
+			req:           sdk.UpdateProfileRequest{ID: 2, Email: ptr("taken@example.com")},
+			emailConflict: true,
+			wantErr:       "email already exists",
+		},
+		{
+			name:          "admin keeping their own admin flag with no other admins is allowed",
+			callerID:      "1",
+			callerIsAdmin: true,
+			req:           sdk.UpdateProfileRequest{ID: 1, IsAdmin: ptr(true)},
+			wantErr:       "",
+		},
+		{
+			name:          "user id with different formatting than caller id is another user",
+			callerID:      "01",
+			callerIsAdmin: false,
+			req:           sdk.UpdateProfileRequest{ID: 1},
+			wantErr:       "only admin users can edit another user's information",
 		},
 	}
 

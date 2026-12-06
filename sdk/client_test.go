@@ -2,9 +2,11 @@ package sdk
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -131,4 +133,301 @@ func TestLoginMobileUsesMobileRoute(t *testing.T) {
 	if gotMethod != http.MethodPost || gotPath != "/login-mobile" {
 		t.Errorf("request = %s %s, want POST /login-mobile", gotMethod, gotPath)
 	}
+}
+
+func TestAPIErrorMessage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  APIError
+		want string
+	}{
+		{name: "error field preferred", err: APIError{StatusCode: 400, Message: "m", Error_: "e"}, want: "avenue: 400: e"},
+		{name: "falls back to message", err: APIError{StatusCode: 404, Message: "not found"}, want: "avenue: 404: not found"},
+		{name: "status only", err: APIError{StatusCode: 500}, want: "avenue: 500"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.err.Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestListOptionsQueryEncoding(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		opts ListOptions
+		want string
+	}{
+		{name: "zero value is empty", want: ""},
+		{name: "negative page and limit are omitted", opts: ListOptions{Page: -1, Limit: -10}, want: ""},
+		{name: "page only", opts: ListOptions{Page: 3}, want: "page=3"},
+		{name: "everything", opts: ListOptions{Page: 2, Limit: 5, Sort: SortDesc, SortBy: SortByDate, Type: FolderItemTypeFolder}, want: "limit=5&page=2&sort=desc&sortBy=date&type=folder"},
+		{name: "type is url-encoded", opts: ListOptions{Type: "a b&c"}, want: "type=a+b%26c"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.opts.query(); got != tt.want {
+				t.Errorf("query() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHTTPClientDefaultsAndOverride(t *testing.T) {
+	t.Parallel()
+
+	if got := NewClient("http://x").httpClient(); got != http.DefaultClient {
+		t.Error("expected http.DefaultClient when HTTPClient is nil")
+	}
+	custom := &http.Client{}
+	if got := (&Client{HTTPClient: custom}).httpClient(); got != custom {
+		t.Error("expected the configured HTTPClient to be used")
+	}
+}
+
+func TestRequestStatusHandling(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		status      int
+		respBody    string
+		wantErrCode int
+		wantErrText string
+		wantMessage string
+	}{
+		{name: "200 decodes body", status: 200, respBody: `{"message":"hi"}`, wantMessage: "hi"},
+		{name: "204 skips decoding", status: 204},
+		{name: "201 is a success", status: 201, respBody: `{"message":"made"}`, wantMessage: "made"},
+		{name: "400 decodes error body", status: 400, respBody: `{"message":"bad","error":"nope"}`, wantErrCode: 400, wantErrText: "avenue: 400: nope"},
+		{name: "401 with empty body", status: 401, wantErrCode: 401, wantErrText: "avenue: 401"},
+		{name: "500 with non-JSON body", status: 500, respBody: "<html>oops</html>", wantErrCode: 500, wantErrText: "avenue: 500"},
+		{name: "304 is treated as an error", status: 304, wantErrCode: 304, wantErrText: "avenue: 304"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.respBody)
+			}))
+			defer srv.Close()
+
+			var out MessageResponse
+			err := NewClient(srv.URL).request(http.Header{}, http.MethodGet, "/x", nil, &out)
+
+			if tt.wantErrCode == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if out.Message != tt.wantMessage {
+					t.Errorf("message = %q, want %q", out.Message, tt.wantMessage)
+				}
+				return
+			}
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error = %v (%T), want *APIError", err, err)
+			}
+			if apiErr.StatusCode != tt.wantErrCode || apiErr.Error() != tt.wantErrText {
+				t.Errorf("got status %d / %q, want %d / %q", apiErr.StatusCode, apiErr.Error(), tt.wantErrCode, tt.wantErrText)
+			}
+		})
+	}
+}
+
+func TestRequestNilOutIgnoresBody(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "not json at all")
+	}))
+	defer srv.Close()
+
+	if err := NewClient(srv.URL).request(http.Header{}, http.MethodGet, "/x", nil, nil); err != nil {
+		t.Fatalf("expected nil error when out is nil, got %v", err)
+	}
+}
+
+func TestRequestMalformedSuccessBodyIsError(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "{not json")
+	}))
+	defer srv.Close()
+
+	var out MessageResponse
+	if err := NewClient(srv.URL).request(http.Header{}, http.MethodGet, "/x", nil, &out); err == nil {
+		t.Fatal("expected a decode error, got nil")
+	}
+}
+
+func TestRequestSendsHeadersAndBody(t *testing.T) {
+	t.Parallel()
+
+	var gotAuth, gotCT, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotCT = r.Header.Get("Content-Type")
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		_, _ = io.WriteString(w, "{}")
+	}))
+	defer srv.Close()
+
+	h := http.Header{"Authorization": []string{"Token abc"}}
+	var out MessageResponse
+	if err := NewClient(srv.URL).request(h, http.MethodPost, "/x", map[string]string{"k": "v"}, &out); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if gotAuth != "Token abc" {
+		t.Errorf("Authorization = %q, want %q", gotAuth, "Token abc")
+	}
+	if gotCT != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", gotCT)
+	}
+	if gotBody != `{"k":"v"}` {
+		t.Errorf("body = %q, want %q", gotBody, `{"k":"v"}`)
+	}
+}
+
+func TestRequestWithoutBodyOmitsContentType(t *testing.T) {
+	t.Parallel()
+
+	var gotCT string
+	var gotLen int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+		gotLen = r.ContentLength
+		_, _ = io.WriteString(w, "{}")
+	}))
+	defer srv.Close()
+
+	var out MessageResponse
+	if err := NewClient(srv.URL).request(nil, http.MethodGet, "/x", nil, &out); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if gotCT != "" || gotLen != 0 {
+		t.Errorf("Content-Type = %q, ContentLength = %d, want empty and 0", gotCT, gotLen)
+	}
+}
+
+func TestRequestFailureModes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unmarshalable body", func(t *testing.T) {
+		t.Parallel()
+		err := NewClient("http://127.0.0.1:1").request(nil, http.MethodPost, "/x", make(chan int), nil)
+		if err == nil {
+			t.Fatal("expected marshal error")
+		}
+	})
+
+	t.Run("invalid method", func(t *testing.T) {
+		t.Parallel()
+		if err := NewClient("http://127.0.0.1:1").request(nil, "BAD METHOD", "/x", nil, nil); err == nil {
+			t.Fatal("expected request construction error")
+		}
+	})
+
+	t.Run("unreachable server", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.NotFoundHandler())
+		url := srv.URL
+		srv.Close()
+
+		err := NewClient(url).request(nil, http.MethodGet, "/x", nil, nil)
+		if err == nil {
+			t.Fatal("expected a transport error")
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			t.Errorf("transport failure should not be an *APIError, got %v", err)
+		}
+	})
+}
+
+func TestRawRequest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("success returns open body and sets content type", func(t *testing.T) {
+		t.Parallel()
+		var gotCT, gotAuth, gotBody string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotCT = r.Header.Get("Content-Type")
+			gotAuth = r.Header.Get("Authorization")
+			b, _ := io.ReadAll(r.Body)
+			gotBody = string(b)
+			_, _ = io.WriteString(w, "raw-bytes")
+		}))
+		defer srv.Close()
+
+		h := http.Header{"Authorization": []string{"Token t"}}
+		resp, err := NewClient(srv.URL).rawRequest(h, http.MethodPut, "/x", strings.NewReader("payload"), "application/octet-stream")
+		if err != nil {
+			t.Fatalf("rawRequest: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		got, _ := io.ReadAll(resp.Body)
+
+		if string(got) != "raw-bytes" {
+			t.Errorf("response body = %q, want raw-bytes", got)
+		}
+		if gotCT != "application/octet-stream" || gotAuth != "Token t" || gotBody != "payload" {
+			t.Errorf("server saw CT=%q auth=%q body=%q", gotCT, gotAuth, gotBody)
+		}
+	})
+
+	t.Run("empty content type is not set", func(t *testing.T) {
+		t.Parallel()
+		var gotCT string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotCT = r.Header.Get("Content-Type")
+		}))
+		defer srv.Close()
+
+		resp, err := NewClient(srv.URL).rawRequest(nil, http.MethodGet, "/x", nil, "")
+		if err != nil {
+			t.Fatalf("rawRequest: %v", err)
+		}
+		_ = resp.Body.Close()
+		if gotCT != "" {
+			t.Errorf("Content-Type = %q, want empty", gotCT)
+		}
+	})
+
+	t.Run("non-2xx becomes APIError", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"message":"file not found"}`)
+		}))
+		defer srv.Close()
+
+		resp, err := NewClient(srv.URL).rawRequest(nil, http.MethodGet, "/x", nil, "")
+		if resp != nil {
+			t.Error("expected nil response on error")
+		}
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound || apiErr.Message != "file not found" {
+			t.Errorf("err = %v, want 404 APIError with message", err)
+		}
+	})
+
+	t.Run("invalid method", func(t *testing.T) {
+		t.Parallel()
+		if _, err := NewClient("http://127.0.0.1:1").rawRequest(nil, "BAD METHOD", "/x", nil, ""); err == nil {
+			t.Fatal("expected request construction error")
+		}
+	})
 }

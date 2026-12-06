@@ -41,10 +41,7 @@ func TestChunkedUploadLifecycle(t *testing.T) {
 		t.Fatalf("uploaded file %q not found in root listing", name)
 	}
 
-	t.Cleanup(func() {
-		_ = client.DeleteFile(h, file.UUID)
-		_ = client.PurgeFile(h, file.UUID)
-	})
+	cleanupFile(t, client, h, file.UUID)
 }
 
 func TestChunkedUploadResync(t *testing.T) {
@@ -58,7 +55,7 @@ func TestChunkedUploadResync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InitUpload: %v", err)
 	}
-	t.Cleanup(func() { _ = client.CancelUpload(h, session.UploadID) })
+	cleanupUpload(t, client, h, session.UploadID)
 
 	firstEnd := int64(sdk.DefaultUploadChunkSize)
 	session, err = client.UploadChunk(h, session.UploadID, 0, firstEnd, size, bytes.NewReader(data[:firstEnd]))
@@ -102,8 +99,5 @@ func TestChunkedUploadResync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompleteUpload: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = client.DeleteFile(h, file.UUID)
-		_ = client.PurgeFile(h, file.UUID)
-	})
+	cleanupFile(t, client, h, file.UUID)
 }

@@ -8,6 +8,14 @@ import (
 // Long enough that nothing expires mid-test on a slow machine.
 const testLimiterWindow = time.Hour
 
+const (
+	// A short window so the expiry test finishes quickly; it polls rather than
+	// sleeping a fixed time so a slow machine can't flake.
+	expiryWindow  = 20 * time.Millisecond
+	expiryPoll    = 5 * time.Millisecond
+	expiryTimeout = 5 * time.Second
+)
+
 func TestSlidingWindowLimiterAllow(t *testing.T) {
 	t.Parallel()
 
@@ -59,20 +67,19 @@ func TestSlidingWindowLimiterAllow(t *testing.T) {
 
 	t.Run("attempts expire after the window", func(t *testing.T) {
 		t.Parallel()
-		l := newSlidingWindowLimiter(1, 20*time.Millisecond)
+		l := newSlidingWindowLimiter(1, expiryWindow)
 		if !l.allow("k") {
 			t.Fatal("first attempt rejected")
 		}
 
-		// Poll rather than sleep a fixed time so a slow machine can't flake.
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(expiryTimeout)
 		for time.Now().Before(deadline) {
 			if l.allow("k") {
 				return
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(expiryPoll)
 		}
-		t.Error("key still rate limited long after the window elapsed")
+		t.Errorf("key still rate limited %s after the %s window elapsed", expiryTimeout, expiryWindow)
 	})
 }
 

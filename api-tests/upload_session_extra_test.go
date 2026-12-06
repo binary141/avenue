@@ -14,6 +14,13 @@ import (
 	"avenue/backend/sdk"
 )
 
+const (
+	// sweepPoll and sweepTimeout bound the wait for the server's upload
+	// session sweeper to reap an abandoned session.
+	sweepPoll    = 500 * time.Millisecond
+	sweepTimeout = 15 * time.Second
+)
+
 // unknownUploadID is a well formed UUID that no session will ever have.
 const unknownUploadID = "00000000-0000-4000-8000-000000000000"
 
@@ -26,21 +33,13 @@ func uploadUser(t *testing.T) (*sdk.Client, http.Header) {
 	return client, alice.h
 }
 
-func cleanupFile(t *testing.T, client *sdk.Client, h http.Header, id string) {
-	t.Helper()
-	t.Cleanup(func() {
-		_ = client.DeleteFile(h, id)
-		_ = client.PurgeFile(h, id)
-	})
-}
-
 func initUpload(t *testing.T, client *sdk.Client, h http.Header, name string, size int64, parent string) sdk.UploadSessionStatus {
 	t.Helper()
 	session, err := client.InitUpload(h, sdk.InitUploadRequest{Name: name, Size: size, Parent: parent})
 	if err != nil {
 		t.Fatalf("InitUpload: %v", err)
 	}
-	t.Cleanup(func() { _ = client.CancelUpload(h, session.UploadID) })
+	cleanupUpload(t, client, h, session.UploadID)
 	return session
 }
 
@@ -59,6 +58,7 @@ func downloadBytes(t *testing.T, client *sdk.Client, h http.Header, id string) [
 }
 
 func TestInitUploadValidation(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	tests := []struct {
@@ -75,9 +75,10 @@ func TestInitUploadValidation(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			session, err := client.InitUpload(h, tc.req)
 			if err == nil {
-				_ = client.CancelUpload(h, session.UploadID)
+				cleanupUpload(t, client, h, session.UploadID)
 			}
 			wantStatus(t, "InitUpload", err, tc.wantStatus)
 		})
@@ -85,6 +86,7 @@ func TestInitUploadValidation(t *testing.T) {
 }
 
 func TestUploadSessionUnknownID(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	_, err := client.GetUploadStatus(h, unknownUploadID)
@@ -99,6 +101,7 @@ func TestUploadSessionUnknownID(t *testing.T) {
 // An upload session belongs to the user who started it: anyone else sees it
 // as nonexistent, and can't push bytes into it or finish it.
 func TestUploadSessionIsPrivateToOwner(t *testing.T) {
+	t.Parallel()
 	client, alice, bob, _ := sharedUsers(t)
 
 	data := []byte("alice's private upload")
@@ -123,6 +126,7 @@ func TestUploadSessionIsPrivateToOwner(t *testing.T) {
 }
 
 func TestUploadChunkValidation(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	const size = int64(10)
@@ -140,12 +144,17 @@ func TestUploadChunkValidation(t *testing.T) {
 		{name: "body longer than the range", start: 0, end: 5, total: size, data: "abcdefgh"},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := client.UploadChunk(h, session.UploadID, tc.start, tc.end, tc.total, strings.NewReader(tc.data))
-			wantStatus(t, "UploadChunk", err, http.StatusBadRequest)
-		})
-	}
+	// Grouped so the parallel subtests have all finished before the checks
+	// below look at the session they were hammering.
+	t.Run("rejected chunks", func(t *testing.T) {
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, err := client.UploadChunk(h, session.UploadID, tc.start, tc.end, tc.total, strings.NewReader(tc.data))
+				wantStatus(t, "UploadChunk", err, http.StatusBadRequest)
+			})
+		}
+	})
 
 	status, err := client.GetUploadStatus(h, session.UploadID)
 	if err != nil {
@@ -161,6 +170,7 @@ func TestUploadChunkValidation(t *testing.T) {
 // Chunks may land in any order (the web client sends several at once), and a
 // resent chunk must not be counted twice.
 func TestUploadChunksOutOfOrder(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	data := []byte("0123456789abcdefghijABCDEFGHIJ")
@@ -232,6 +242,7 @@ func TestUploadChunksOutOfOrder(t *testing.T) {
 // A range that partly overlaps a different received range is refused, since
 // otherwise two such ranges could add up to the full size with a hole left.
 func TestUploadOverlappingChunkRejected(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	data := []byte("0123456789abcdefghij")
@@ -267,6 +278,7 @@ func TestUploadOverlappingChunkRejected(t *testing.T) {
 }
 
 func TestCompleteUploadBeforeAllBytesReceived(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	data := []byte("0123456789")
@@ -291,6 +303,7 @@ func TestCompleteUploadBeforeAllBytesReceived(t *testing.T) {
 }
 
 func TestCancelUploadDiscardsSession(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	data := []byte("cancel me")
@@ -314,6 +327,7 @@ func TestCancelUploadDiscardsSession(t *testing.T) {
 }
 
 func TestUploadFileNaming(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	stem := uniqueName("naming")
@@ -330,6 +344,7 @@ func TestUploadFileNaming(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			file, err := client.UploadFileChunked(h, tc.upload, strings.NewReader("x"), 1, "")
 			if err != nil {
 				t.Fatalf("UploadFileChunked: %v", err)
@@ -344,6 +359,7 @@ func TestUploadFileNaming(t *testing.T) {
 }
 
 func TestUploadDuplicateNameIsDeduplicated(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	upload := uniqueName("dup") + ".txt"
@@ -370,6 +386,7 @@ func TestUploadDuplicateNameIsDeduplicated(t *testing.T) {
 }
 
 func TestUploadIntoFolder(t *testing.T) {
+	t.Parallel()
 	client, h := uploadUser(t)
 
 	folderName := uniqueName("upfolder")
@@ -380,11 +397,7 @@ func TestUploadIntoFolder(t *testing.T) {
 	if folder == nil {
 		t.Fatalf("folder %q not found", folderName)
 	}
-	t.Cleanup(func() {
-		if _, err := client.DeleteFolder(h, folder.UUID); err == nil {
-			_ = client.PurgeFolder(h, folder.UUID)
-		}
-	})
+	cleanupFolder(t, client, h, folder.UUID)
 
 	name := uniqueName("child") + ".txt"
 	file, err := client.UploadFileChunked(h, name, strings.NewReader("in a folder"), int64(len("in a folder")), folder.UUID)
@@ -408,6 +421,7 @@ func TestUploadIntoFolder(t *testing.T) {
 // CompleteUpload re-checks access: a share revoked while the upload was in
 // flight must stop it from landing in the owner's drive.
 func TestCompleteUploadAfterShareRevoked(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "editor")
 
 	data := []byte("revoked mid upload")
@@ -428,6 +442,7 @@ func TestCompleteUploadAfterShareRevoked(t *testing.T) {
 // A viewer downgrade between init and complete is refused with 403 rather
 // than 404, since the folder is still visible to them.
 func TestCompleteUploadAfterDowngradeToViewer(t *testing.T) {
+	t.Parallel()
 	f := newShareFixture(t, "editor")
 
 	data := []byte("downgraded mid upload")
@@ -451,6 +466,7 @@ func TestCompleteUploadAfterDowngradeToViewer(t *testing.T) {
 // (e.g. 1s), signalled by AVENUE_TEST_UPLOAD_SWEEP=1. Don't run the rest of the
 // suite against such a server: it would reap other tests' sessions mid-upload.
 func TestUploadSessionSweeperRemovesAbandonedSession(t *testing.T) {
+	t.Parallel()
 	if getenv("AVENUE_TEST_UPLOAD_SWEEP", "") != "1" {
 		t.Skip("skipping: set AVENUE_TEST_UPLOAD_SWEEP=1 against a server with a short UPLOAD_SESSION_RETENTION")
 	}
@@ -461,7 +477,7 @@ func TestUploadSessionSweeperRemovesAbandonedSession(t *testing.T) {
 		t.Fatalf("GetUploadStatus right after init: %v", err)
 	}
 
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(sweepTimeout)
 	for {
 		_, err := client.GetUploadStatus(h, session.UploadID)
 		if err != nil {
@@ -469,9 +485,9 @@ func TestUploadSessionSweeperRemovesAbandonedSession(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out after 15s waiting for the sweeper to remove the abandoned upload session")
+			t.Fatalf("timed out after %s waiting for the sweeper to remove the abandoned upload session", sweepTimeout)
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(sweepPoll)
 	}
 }
 
@@ -479,9 +495,9 @@ func TestUploadSessionSweeperRemovesAbandonedSession(t *testing.T) {
 // usage only grows once the upload completes. Needs an admin to set the
 // quota, so it skips unless the admin account can log in.
 func TestInitUploadEnforcesQuota(t *testing.T) {
+	t.Parallel()
 	client, h, _ := authedUser(t)
 
-	adminH := http.Header{}
 	login, err := client.Login(http.Header{}, sdk.LoginRequest{
 		Email:    getenv("AVENUE_TEST_ADMIN_EMAIL", "root@gmail.com"),
 		Password: getenv("AVENUE_TEST_ADMIN_PASSWORD", "password"),
@@ -489,8 +505,8 @@ func TestInitUploadEnforcesQuota(t *testing.T) {
 	if err != nil {
 		t.Skipf("skipping: could not log in as admin to set a quota: %v", err)
 	}
-	adminH.Set("Authorization", "Token "+login.SessionID)
-	t.Cleanup(func() { _, _ = client.Logout(adminH) })
+	adminH := authHeader(login.SessionID)
+	logoutOnCleanup(t, client, adminH)
 
 	profile, err := client.GetProfile(h)
 	if err != nil {

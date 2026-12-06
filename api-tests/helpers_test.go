@@ -17,6 +17,7 @@
 package apitests
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -26,6 +27,84 @@ import (
 
 	"avenue/backend/sdk"
 )
+
+const (
+	// authHeaderName and authScheme are how the server expects a session id to
+	// be presented ("Authorization: Token <session id>").
+	authHeaderName = "Authorization"
+	authScheme     = "Token "
+)
+
+// authHeader builds the request header that authenticates as sessionID.
+func authHeader(sessionID string) http.Header {
+	return http.Header{authHeaderName: []string{authScheme + sessionID}}
+}
+
+// isStatus reports whether err is an *sdk.APIError with the given status.
+func isStatus(err error, status int) bool {
+	var apiErr *sdk.APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == status
+}
+
+// logout ends the session behind h, reporting failures on t. A 401 means the
+// test already ended (or revoked) that session, which is what we want here.
+func logout(t *testing.T, client *sdk.Client, h http.Header) {
+	t.Helper()
+
+	if _, err := client.Logout(h); err != nil && !isStatus(err, http.StatusUnauthorized) {
+		t.Errorf("Logout (cleanup): %v", err)
+	}
+}
+
+// logoutOnCleanup logs every session in hs out when the test finishes.
+func logoutOnCleanup(t *testing.T, client *sdk.Client, hs ...http.Header) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		for _, h := range hs {
+			logout(t, client, h)
+		}
+	})
+}
+
+// cleanupFile trashes and then permanently deletes a file when the test
+// finishes. The test may already have trashed or purged the file, so a failed
+// trash is only reported when the purge fails too (and a 404 purge, meaning it
+// is already gone, is fine).
+func cleanupFile(t *testing.T, client *sdk.Client, h http.Header, fileID string) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		deleteErr := client.DeleteFile(h, fileID)
+		if err := client.PurgeFile(h, fileID); err != nil && !isStatus(err, http.StatusNotFound) {
+			t.Errorf("PurgeFile %s (cleanup): %v (DeleteFile: %v)", fileID, err, deleteErr)
+		}
+	})
+}
+
+// cleanupFolder is cleanupFile for a folder and everything inside it.
+func cleanupFolder(t *testing.T, client *sdk.Client, h http.Header, folderID string) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		_, deleteErr := client.DeleteFolder(h, folderID)
+		if err := client.PurgeFolder(h, folderID); err != nil && !isStatus(err, http.StatusNotFound) {
+			t.Errorf("PurgeFolder %s (cleanup): %v (DeleteFolder: %v)", folderID, err, deleteErr)
+		}
+	})
+}
+
+// cleanupUpload cancels an upload session when the test finishes. A 404 is
+// tolerated because completing an upload removes its session.
+func cleanupUpload(t *testing.T, client *sdk.Client, h http.Header, uploadID string) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		if err := client.CancelUpload(h, uploadID); err != nil && !isStatus(err, http.StatusNotFound) {
+			t.Errorf("CancelUpload %s (cleanup): %v", uploadID, err)
+		}
+	})
+}
 
 func getenv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -80,9 +159,7 @@ func authedUser(t *testing.T) (*sdk.Client, http.Header, string) {
 	t.Helper()
 
 	client, h, email := loginNewUser(t)
-	t.Cleanup(func() {
-		_, _ = client.Logout(h)
-	})
+	logoutOnCleanup(t, client, h)
 	return client, h, email
 }
 
@@ -129,7 +206,7 @@ func loginNewUser(t *testing.T) (*sdk.Client, http.Header, string) {
 		t.Skipf("skipping: could not log in as %s (set AVENUE_TEST_EMAIL/AVENUE_TEST_PASSWORD to match a real account): %v", email, err)
 	}
 
-	h := http.Header{"Authorization": []string{"Token " + login.SessionID}}
+	h := authHeader(login.SessionID)
 
 	return client, h, email
 }

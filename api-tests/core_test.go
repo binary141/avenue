@@ -33,7 +33,7 @@ func rawGet(t *testing.T, path string, header http.Header, cookies ...*http.Cook
 }
 
 func tokenOf(h http.Header) string {
-	return strings.TrimPrefix(h.Get("Authorization"), "Token ")
+	return strings.TrimPrefix(h.Get(authHeaderName), authScheme)
 }
 
 func TestPingIsPublic(t *testing.T) {
@@ -72,10 +72,10 @@ func TestSecuredRoutesRejectBadCredentials(t *testing.T) {
 		header http.Header
 	}{
 		{name: "no credentials", header: http.Header{}},
-		{name: "wrong scheme", header: http.Header{"Authorization": []string{"Bearer abc"}}},
-		{name: "unknown token", header: http.Header{"Authorization": []string{"Token not-a-real-session"}}},
-		{name: "empty token", header: http.Header{"Authorization": []string{"Token "}}},
-		{name: "doubled prefix", header: http.Header{"Authorization": []string{"Token Token abc"}}},
+		{name: "wrong scheme", header: http.Header{authHeaderName: []string{"Bearer abc"}}},
+		{name: "unknown token", header: authHeader("not-a-real-session")},
+		{name: "empty token", header: authHeader("")},
+		{name: "doubled prefix", header: authHeader(authScheme + "abc")},
 	}
 
 	for _, tt := range tests {
@@ -216,6 +216,9 @@ func TestLoginUnknownUserIsUnauthorized(t *testing.T) {
 		Email:    uniqueName("ghost") + "@example.com",
 		Password: "Sup3rSecretPassw0rd!",
 	})
+	if isStatus(err, http.StatusTooManyRequests) {
+		t.Skip("skipping: IP login rate limit already exhausted by other tests")
+	}
 	apiErr, ok := err.(*sdk.APIError)
 	if !ok || apiErr.StatusCode != http.StatusUnauthorized {
 		t.Errorf("Login err = %v, want 401 APIError", err)
@@ -245,8 +248,8 @@ func TestMobileSessionUsesLongWindow(t *testing.T) {
 	if err != nil {
 		t.Skipf("skipping: mobile login failed (rate limited?): %v", err)
 	}
-	h := http.Header{"Authorization": []string{"Token " + login.SessionID}}
-	t.Cleanup(func() { _, _ = client.Logout(h) })
+	h := authHeader(login.SessionID)
+	logoutOnCleanup(t, client, h)
 
 	resp := rawGet(t, "/v1/ping", h)
 	if resp.StatusCode != http.StatusOK {
@@ -309,6 +312,7 @@ func TestCORSPreflight(t *testing.T) {
 // The per-account login limiter allows 5 attempts per 15 minutes, then blocks
 // even the correct password until the window passes.
 func TestLoginRateLimitedPerAccount(t *testing.T) {
+	t.Parallel()
 	client := testClient(t)
 	meta, err := client.LoginMeta(http.Header{})
 	if err != nil {

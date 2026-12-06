@@ -369,7 +369,7 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not open uploaded blob", err)
 		return
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }() // read-only handle
 
 	// Force the assembled blob to disk before we treat it as durable — chunk
 	// writes may still be sitting in the OS page cache, and a crash before

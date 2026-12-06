@@ -33,7 +33,7 @@ func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (st
 	if err != nil {
 		return "", fmt.Errorf("unable to find next available file name: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	existing := make(map[string]struct{})
 	for rows.Next() {
@@ -184,7 +184,7 @@ func ListFiles(creatorID string) ([]sdk.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list files: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var files []sdk.File
 	for rows.Next() {
@@ -289,7 +289,7 @@ func ListTrashedFiles(userID string) ([]sdk.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list trashed files: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var files []sdk.File
 	for rows.Next() {
@@ -338,7 +338,7 @@ func ListExpiredTrashedFiles(cutoff time.Time) ([]sdk.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list expired trashed files: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var files []sdk.File
 	for rows.Next() {
@@ -363,7 +363,7 @@ func ListChildFilePublic(parentID string) ([]sdk.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list child file public: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var files []sdk.File
 	for rows.Next() {
@@ -438,7 +438,7 @@ func SearchChildFiles(parentID, userID, namePrefix string) ([]sdk.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to search child files: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var files []sdk.File
 	for rows.Next() {
@@ -494,7 +494,7 @@ func ListAllFileBlobRefs() ([]FileBlobRef, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list all file blob refs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var refs []FileBlobRef
 	for rows.Next() {

@@ -269,7 +269,7 @@ func TestSearchFiles(t *testing.T) {
 				got = append(got, f.Name)
 			}
 			sort.Strings(got)
-			if !filesEqualStrings(got, tt.want) && !(len(got) == 0 && len(tt.want) == 0) {
+			if !filesEqualStrings(got, tt.want) && (len(got) != 0 || len(tt.want) != 0) {
 				t.Errorf("SearchFiles(%q) = %v, want %v", tt.query, got, tt.want)
 			}
 		})

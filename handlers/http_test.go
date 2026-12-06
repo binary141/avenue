@@ -357,7 +357,9 @@ func TestSetupRoutesPublicAndSecuredRoutes(t *testing.T) {
 // paths that must answer instead of panicking.
 func TestServeUIWithMissingAssets(t *testing.T) {
 	s := newRoutedServer(t, "http://allowed.example")
-	s.ServeUI(embed.FS{})
+	if err := s.ServeUI(embed.FS{}); err != nil {
+		t.Fatalf("ServeUI(embed.FS{}) returned an error: %v", err)
+	}
 
 	tests := []struct {
 		name       string

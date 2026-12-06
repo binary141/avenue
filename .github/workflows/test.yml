@@ -1,0 +1,115 @@
+name: Test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # api-tests skips itself when no server is reachable, so it is covered by the api job.
+      - run: go test ./...
+
+  lint-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+
+  lint-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Not `npm run lint`: that script passes --fix, which would hide problems in CI.
+      - run: npx eslint .
+      - run: npm run type-check
+
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.3
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: avenue
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U user -d avenue"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AVENUE_TEST_BASE_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build API
+        run: go build -o "$RUNNER_TEMP/avenue" .
+
+      - name: Start API
+        env:
+          APP_ENV: dev
+          DB_HOST: localhost
+          DB_USER: user
+          DB_PASSWORD: secret
+          DB_DATABASE: avenue
+          ROOT_USER_EMAIL: root@gmail.com
+          ROOT_USER_PASSWORD: password
+          REGISTRATION_ENABLED: "true"
+          ENABLE_FILE_SHARING: "true"
+          ENABLE_FOLDER_SHARING: "true"
+          ALLOWED_ORIGINS: http://localhost:5173
+        run: |
+          mkdir -p "$RUNNER_TEMP/uploads"
+          UPLOAD_DIR="$RUNNER_TEMP/uploads" nohup "$RUNNER_TEMP/avenue" > "$RUNNER_TEMP/api.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS "$AVENUE_TEST_BASE_URL/ping" && exit 0
+            sleep 1
+          done
+          echo "API did not become ready" >&2
+          cat "$RUNNER_TEMP/api.log"
+          exit 1
+
+      - name: Run API tests
+        run: |
+          set -o pipefail
+          go test -v -count=1 ./api-tests/... | tee "$RUNNER_TEMP/api-tests.log"
+
+      # Tests skip (and pass) when login fails, so surface skips instead of hiding them.
+      - name: Report skipped tests
+        if: always()
+        run: |
+          skipped=$(grep -c -e '--- SKIP' "$RUNNER_TEMP/api-tests.log" || true)
+          if [ "$skipped" -gt 0 ]; then
+            echo "::warning::$skipped API tests were skipped"
+          fi
+
+      - name: API logs
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log"

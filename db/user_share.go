@@ -65,7 +65,7 @@ func listUserShares(query string, arg any) ([]sdk.UserShare, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list user shares: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	shares := []sdk.UserShare{}
 	for rows.Next() {
@@ -144,7 +144,7 @@ func ListSharedWithUser(userID string) ([]sdk.SharedWithMeItem, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list shared with user: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	items := []sdk.SharedWithMeItem{}
 	for rows.Next() {

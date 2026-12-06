@@ -43,7 +43,7 @@ func sqlSortDirection(sortDir sdk.SortDirection) (string, error) {
 // mime_type, file_size, checksum, parent_id, owner_id, created_by,
 // created_at, deleted_at) from their respective UNION ALL queries.
 func scanFolderItems(rows *sql.Rows) ([]sdk.FolderItem, error) {
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var items []sdk.FolderItem
 	for rows.Next() {

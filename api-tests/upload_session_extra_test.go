@@ -49,7 +49,7 @@ func downloadBytes(t *testing.T, client *sdk.Client, h http.Header, id string) [
 	if err != nil {
 		t.Fatalf("DownloadFile: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read download: %v", err)

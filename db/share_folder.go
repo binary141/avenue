@@ -83,7 +83,7 @@ func ListShareFoldersByFolder(folderUUID, createdBy string) ([]sdk.ShareFolderLi
 	if err != nil {
 		return nil, fmt.Errorf("unable to list share folders by folder: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	for rows.Next() {
 		var l sdk.ShareFolderLink
@@ -113,7 +113,7 @@ func ListShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list share folders by user: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	for rows.Next() {
 		var l sdk.ShareFolderLink
@@ -142,7 +142,7 @@ func ListExpiredShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, err
 	if err != nil {
 		return nil, fmt.Errorf("unable to list expired share folders by user: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	for rows.Next() {
 		var l sdk.ShareFolderLink

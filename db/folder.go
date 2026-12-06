@@ -77,7 +77,7 @@ func folderSubtreeIDs(q sqlx.Queryer, rootID int64) ([]int64, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to get folder subtree ids: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var ids []int64
 	for rows.Next() {
@@ -126,7 +126,7 @@ func ListFolderFilesForZip(folderID, userID string) ([]ZipFileEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list folder files for zip: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var entries []ZipFileEntry
 	for rows.Next() {
@@ -552,7 +552,7 @@ func ListExpiredTrashedFolders(cutoff time.Time) ([]sdk.Folder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list expired trashed folders: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var folders []sdk.Folder
 	for rows.Next() {
@@ -581,7 +581,7 @@ func ListTrashedFolders(ownerID string) ([]sdk.Folder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list trashed folders: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var folders []sdk.Folder
 	for rows.Next() {
@@ -633,7 +633,7 @@ func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, 
 	if err != nil {
 		return nil, fmt.Errorf("unable to list child folder (parentID '%s', userID '%s'): %w", parentID, userID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var folders []sdk.Folder
 	for rows.Next() {
@@ -698,7 +698,7 @@ func ListFolderParents(folderID, userID string) ([]sdk.Folder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list folder parents: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var folders []sdk.Folder
 	for rows.Next() {

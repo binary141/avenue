@@ -19,15 +19,9 @@ import (
 // accidentally revoke the session they're currently using.
 func (s *Server) ListSessions(c *gin.Context) {
 	ctx := c.Request.Context()
-	userIDStr, err := shared.GetUserIDFromContext(ctx)
+	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
-		return
-	}
-
-	userID, err := strconv.ParseInt(userIDStr, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", errors.New("invalid user id"))
+		respond(c, http.StatusInternalServerError, "could not get user id", err)
 		return
 	}
 
@@ -60,15 +54,9 @@ func (s *Server) ListSessions(c *gin.Context) {
 // for that instead.
 func (s *Server) RevokeSession(c *gin.Context) {
 	ctx := c.Request.Context()
-	userIDStr, err := shared.GetUserIDFromContext(ctx)
+	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
-		return
-	}
-
-	userID, err := strconv.ParseInt(userIDStr, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", errors.New("invalid user id"))
+		respond(c, http.StatusInternalServerError, "could not get user id", err)
 		return
 	}
 
@@ -103,15 +91,9 @@ func (s *Server) RevokeSession(c *gin.Context) {
 // except the one making this request.
 func (s *Server) RevokeOtherSessions(c *gin.Context) {
 	ctx := c.Request.Context()
-	userIDStr, err := shared.GetUserIDFromContext(ctx)
+	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
-		return
-	}
-
-	userID, err := strconv.ParseInt(userIDStr, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", errors.New("invalid user id"))
+		respond(c, http.StatusInternalServerError, "could not get user id", err)
 		return
 	}
 

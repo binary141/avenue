@@ -3,6 +3,7 @@ package handlers
 import "testing"
 
 func TestComputeUploadLimit(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		quota         int64
@@ -63,6 +64,7 @@ func TestComputeUploadLimit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			limit, overQuota := computeUploadLimit(tt.quota, tt.used, tt.envMax)
 			if overQuota != tt.wantOverQuota {
 				t.Errorf("overQuota = %v, want %v", overQuota, tt.wantOverQuota)

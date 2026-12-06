@@ -8,6 +8,7 @@ import (
 )
 
 func TestLoginRejectsBadPassword(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 	_ = h // just needed to force the skip-if-unreachable / login checks above
 
@@ -35,6 +36,7 @@ func TestLoginRejectsBadPassword(t *testing.T) {
 }
 
 func TestDashboard(t *testing.T) {
+	t.Parallel()
 	client, h := authedClient(t)
 
 	dashboard, err := client.DashboardInfo(h)

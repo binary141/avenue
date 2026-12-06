@@ -1,8 +1,56 @@
 package handlers
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestRequestSessionTokenQueryParam(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		allowQueryToken bool
+		wantOK          bool
+	}{
+		{name: "query token ignored when not allowed", allowQueryToken: false, wantOK: false},
+		{name: "query token accepted when allowed", allowQueryToken: true, wantOK: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/?token=abc", nil)
+
+			_, ok := requestSessionToken(c, tt.allowQueryToken)
+			if ok != tt.wantOK {
+				t.Errorf("ok = %v, want %v", ok, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestAdminRequiredWithoutUserIsUnauthorized(t *testing.T) {
+	t.Parallel()
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/users", nil)
+
+	(&Server{}).adminRequired(c)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+}
 
 func TestExtractSessionToken(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		authHeader string
@@ -63,6 +111,7 @@ func TestExtractSessionToken(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			token, ok := extractSessionToken(tt.authHeader, tt.queryToken)
 			if ok != tt.wantOK {
 				t.Errorf("ok = %v, want %v", ok, tt.wantOK)

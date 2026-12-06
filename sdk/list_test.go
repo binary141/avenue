@@ -11,6 +11,7 @@ import (
 // trash), and type (folders only). The SDK must send exactly those names.
 
 func TestListFolderContentsQuery(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		label    string
 		folderID string
@@ -50,6 +51,7 @@ func TestListFolderContentsQuery(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			var gotURI string
 			c, done := recordingServer(t, func(r *http.Request, _ []byte) {
 				gotURI = r.RequestURI
@@ -67,6 +69,7 @@ func TestListFolderContentsQuery(t *testing.T) {
 }
 
 func TestListTrashQuery(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		label    string
 		opts     ListOptions
@@ -85,6 +88,7 @@ func TestListTrashQuery(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			var gotURI string
 			c, done := recordingServer(t, func(r *http.Request, _ []byte) {
 				gotURI = r.RequestURI
@@ -105,6 +109,7 @@ func TestListTrashQuery(t *testing.T) {
 // handlers.ListFolderContents writes (sdk.V1FolderContentsResponse, with
 // FolderItem rows), to catch JSON tag drift between the two sides.
 func TestFolderContentsDecodesHandlerShape(t *testing.T) {
+	t.Parallel()
 	body := `{
 		"items": [
 			{"type":"folder","id":1,"uuid":"f-1","name":"docs","file_size":0,"parent_id":2,"owner_id":3,"created_at":"2026-01-02T03:04:05Z"},

@@ -65,7 +65,7 @@ func GetShareLink(token string) (sdk.ShareLink, error) {
 		FROM share_links sl
 		JOIN files f ON f.id = sl.file_id
 		WHERE sl.token = $1
-		  AND (sl.expires_at IS NULL OR sl.expires_at > now())
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
 	`, token).Scan(
 		&link.ID, &link.Token, &link.FileID, &link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.LastAccessed,
 	)
@@ -86,8 +86,8 @@ func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
 		FROM share_links sl
 		JOIN files f ON f.id = sl.file_id
 		WHERE f.uuid = $1 AND sl.created_by = $2::BIGINT
-		  AND (sl.expires_at IS NULL OR sl.expires_at > now())
-		ORDER BY sl.created_at DESC
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
+		ORDER BY sl.created_at DESC, sl.id DESC
 	`, fileID, createdBy)
 	if err != nil {
 		return nil, err
@@ -113,8 +113,8 @@ func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
 		FROM share_links sl
 		LEFT JOIN files f ON f.id = sl.file_id
 		WHERE sl.created_by = $1::BIGINT
-		  AND (sl.expires_at IS NULL OR sl.expires_at > now())
-		ORDER BY sl.created_at DESC
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
+		ORDER BY sl.created_at DESC, sl.id DESC
 	`, createdBy)
 	if err != nil {
 		return nil, err
@@ -141,7 +141,7 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 		LEFT JOIN files f ON f.id = sl.file_id
 		WHERE sl.created_by = $1::BIGINT
 		  AND sl.expires_at IS NOT NULL AND sl.expires_at <= now()
-		ORDER BY sl.expires_at DESC
+		ORDER BY sl.expires_at DESC, sl.id DESC
 	`, createdBy)
 	if err != nil {
 		return nil, err

@@ -40,7 +40,7 @@ func ListUserSharesForFolder(folderUUID string) ([]sdk.UserShare, error) {
 		JOIN folders f ON f.id = s.folder_id
 		JOIN users u ON u.id = s.grantee_id
 		WHERE f.uuid = $1
-		ORDER BY u.email
+		ORDER BY u.email, s.id
 	`, folderUUID)
 }
 
@@ -52,7 +52,7 @@ func ListUserSharesForFile(fileUUID string) ([]sdk.UserShare, error) {
 		JOIN files f ON f.id = s.file_id
 		JOIN users u ON u.id = s.grantee_id
 		WHERE f.uuid = $1
-		ORDER BY u.email
+		ORDER BY u.email, s.id
 	`, fileUUID)
 }
 

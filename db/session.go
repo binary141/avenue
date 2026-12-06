@@ -67,7 +67,7 @@ func ListSessionsForUser(userID int64) ([]Session, error) {
 		FROM sessions s
 		JOIN session_types st ON st.id = s.session_type_id
 		WHERE s.user_id = $1 AND s.is_valid = true AND s.expires_at >= $2
-		ORDER BY s.created_at DESC
+		ORDER BY s.created_at DESC, s.id DESC
 	`, userID, time.Now().Unix())
 	if err != nil {
 		return nil, err

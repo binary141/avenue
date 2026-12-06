@@ -10,8 +10,7 @@ COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux go build -tags prod -o /app/api ./
 
-# Pinned to the same Alpine release as the golang builder image; bump together.
-FROM alpine:3.23 AS final
+FROM alpine:latest AS final
 
 WORKDIR /app
 COPY --from=builder /app/api /app/api

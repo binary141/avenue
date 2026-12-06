@@ -2,9 +2,9 @@ package db
 
 import (
 	"fmt"
-	"os"
 
 	"avenue/backend/logger"
+	"avenue/backend/shared"
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
@@ -21,14 +21,14 @@ const devAppEnv = "dev"
 const defaultSSLMode = "disable"
 
 func isDevEnv() bool {
-	return os.Getenv("APP_ENV") == devAppEnv
+	return shared.GetEnv("APP_ENV", "") == devAppEnv
 }
 
 // requireEnvUnlessDev returns the value of key. When unset it returns
 // devDefault under APP_ENV=dev and an error everywhere else, so a production
 // deployment can never silently run with a well-known credential.
 func requireEnvUnlessDev(key, devDefault string) (string, error) {
-	if v := os.Getenv(key); v != "" {
+	if v := shared.GetEnv(key, ""); v != "" {
 		return v, nil
 	}
 	if isDevEnv() {
@@ -38,10 +38,10 @@ func requireEnvUnlessDev(key, devDefault string) (string, error) {
 }
 
 func Connect() error {
-	host := getenv("DB_HOST", "localhost")
-	port := getenv("DB_PORT", "5432")
-	dbname := getenv("DB_DATABASE", "avenue")
-	sslMode := getenv("DB_SSLMODE", defaultSSLMode)
+	host := shared.GetEnv("DB_HOST", "localhost")
+	port := shared.GetEnv("DB_PORT", "5432")
+	dbname := shared.GetEnv("DB_DATABASE", "avenue")
+	sslMode := shared.GetEnv("DB_SSLMODE", defaultSSLMode)
 
 	user, err := requireEnvUnlessDev("DB_USER", "user")
 	if err != nil {
@@ -68,11 +68,4 @@ func Connect() error {
 
 	logger.Infof("connected to postgres at %s:%s/%s", host, port, dbname)
 	return nil
-}
-
-func getenv(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

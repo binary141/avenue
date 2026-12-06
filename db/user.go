@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"avenue/backend/sdk"
+	"avenue/backend/shared"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -37,13 +38,16 @@ const userColumns = `id, email, COALESCE(first_name,''), COALESCE(last_name,''),
 func scanUser(row *sql.Row) (sdk.User, error) {
 	var u sdk.User
 	err := row.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
-	return u, err
+	if err != nil {
+		return u, fmt.Errorf("unable to scan user: %w", err)
+	}
+	return u, nil
 }
 
 func GetUserByIDStr(idStr string) (sdk.User, error) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		return sdk.User{}, err
+		return sdk.User{}, fmt.Errorf("unable to get user by id str: %w", err)
 	}
 	return GetUserByID(id)
 }
@@ -69,7 +73,7 @@ func GetUsers() ([]sdk.User, error) {
 		FROM users WHERE deleted_at IS NULL ORDER BY id ASC
 	`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to get users: %w", err)
 	}
 	defer rows.Close()
 
@@ -77,7 +81,7 @@ func GetUsers() ([]sdk.User, error) {
 	for rows.Next() {
 		var u sdk.User
 		if err := rows.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to get users: %w", err)
 		}
 		users = append(users, u)
 	}
@@ -93,7 +97,10 @@ func CreateUser(email, password, firstName, lastName string, isAdmin bool) (sdk.
 	`, email, password, firstName, lastName, isAdmin).Scan(
 		&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt,
 	)
-	return u, wrapEmailTaken(err)
+	if err != nil {
+		return u, fmt.Errorf("unable to create user: %w", wrapEmailTaken(err))
+	}
+	return u, nil
 }
 
 // UserUpdate holds the profile fields UpdateUser may change; a nil field is
@@ -123,7 +130,10 @@ func UpdateUser(id int64, update UserUpdate) (sdk.User, error) {
 		RETURNING `+userColumns,
 		id, update.Email, update.FirstName, update.LastName, update.IsAdmin, update.Quota,
 	))
-	return u, wrapEmailTaken(err)
+	if err != nil {
+		return u, fmt.Errorf("unable to update user (id '%d'): %w", id, wrapEmailTaken(err))
+	}
+	return u, nil
 }
 
 func HasOtherAdmins(user sdk.User) (bool, error) {
@@ -132,7 +142,10 @@ func HasOtherAdmins(user sdk.User) (bool, error) {
 		`SELECT EXISTS(SELECT 1 FROM users WHERE is_admin=true AND id <> $1 AND deleted_at IS NULL)`,
 		user.ID,
 	).Scan(&exists)
-	return exists, err
+	if err != nil {
+		return exists, fmt.Errorf("unable to check for other admins: %w", err)
+	}
+	return exists, nil
 }
 
 func IsUniqueEmail(email string) (bool, error) {
@@ -150,7 +163,10 @@ func UpdatePassword(userID int64, hashedPassword string) error {
 		`UPDATE users SET password=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`,
 		userID, hashedPassword,
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to update password (userID '%d'): %w", userID, err)
+	}
+	return nil
 }
 
 // CreatePasswordResetToken inserts a new password reset token for the user and returns the token UUID string.
@@ -160,7 +176,10 @@ func CreatePasswordResetToken(userID int64) (string, error) {
 		`INSERT INTO password_reset_tokens (user_id) VALUES ($1) RETURNING token::text`,
 		userID,
 	).Scan(&token)
-	return token, err
+	if err != nil {
+		return token, fmt.Errorf("unable to create password reset token: %w", err)
+	}
+	return token, nil
 }
 
 // ResetPasswordWithToken validates the token, deletes it and sets the user's
@@ -186,7 +205,7 @@ func ResetPasswordWithToken(token, hashedPassword string) (int64, error) {
 		token,
 	).Scan(&userID)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to consume password reset token: %w", err)
 	}
 
 	res, err := tx.Exec(
@@ -194,11 +213,11 @@ func ResetPasswordWithToken(token, hashedPassword string) (int64, error) {
 		userID, hashedPassword,
 	)
 	if err := requireRowsAffected(res, err); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to set password for reset token (userID '%d'): %w", userID, err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to commit password reset (userID '%d'): %w", userID, err)
 	}
 	return userID, nil
 }
@@ -206,14 +225,20 @@ func ResetPasswordWithToken(token, hashedPassword string) (int64, error) {
 func GetUserUsage(id int64) (int64, error) {
 	var spaceUsed int64
 	err := DB.QueryRow(`SELECT space_used FROM users WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&spaceUsed)
-	return spaceUsed, err
+	if err != nil {
+		return spaceUsed, fmt.Errorf("unable to get user usage: %w", err)
+	}
+	return spaceUsed, nil
 }
 
 func UpdateUsage(userID int64, delta int64) error {
 	_, err := DB.Exec(`
 		UPDATE users SET space_used = GREATEST(0, space_used + $2), updated_at=now() WHERE id=$1 AND deleted_at IS NULL
 	`, userID, delta)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to update usage (userID '%d', delta '%d'): %w", userID, delta, err)
+	}
+	return nil
 }
 
 // UpsertRootUser creates the admin account from env vars if it doesn't already exist.
@@ -230,12 +255,12 @@ func UpsertRootUser() error {
 
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to upsert root user: %w", err)
 	}
 
 	var count int
 	if err := DB.QueryRow(`SELECT COUNT(*) FROM users WHERE email=$1 AND deleted_at IS NULL`, email).Scan(&count); err != nil {
-		return err
+		return fmt.Errorf("unable to upsert root user: %w", err)
 	}
 
 	if count == 0 {
@@ -247,14 +272,20 @@ func UpsertRootUser() error {
 			ON CONFLICT (email) DO UPDATE
 			SET password=EXCLUDED.password, can_login=true, is_admin=true, deleted_at=NULL, updated_at=now()
 		`, email, string(hashed))
-		return err
+		if err != nil {
+			return fmt.Errorf("unable to upsert root user: %w", err)
+		}
+		return nil
 	}
 
-	if getenv("ROOT_USER_RESET", "") == "true" {
+	if shared.GetEnv("ROOT_USER_RESET", "") == "true" {
 		_, err = DB.Exec(`
 			UPDATE users SET password=$2, updated_at=now() WHERE email=$1 AND deleted_at IS NULL
 		`, email, string(hashed))
-		return err
+		if err != nil {
+			return fmt.Errorf("unable to upsert root user: %w", err)
+		}
+		return nil
 	}
 
 	return nil

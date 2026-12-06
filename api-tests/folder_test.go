@@ -97,14 +97,11 @@ func TestFolderListSortByName(t *testing.T) {
 	if err := client.CreateFolder(h, second, ""); err != nil {
 		t.Fatalf("CreateFolder(second): %v", err)
 	}
-	t.Cleanup(func() {
-		for _, name := range []string{first, second} {
-			if item := findItem(listRoot(t, client, h), "folder", name); item != nil {
-				_, _ = client.DeleteFolder(h, item.UUID)
-				_ = client.PurgeFolder(h, item.UUID)
-			}
+	for _, name := range []string{first, second} {
+		if item := findItem(listRoot(t, client, h), "folder", name); item != nil {
+			cleanupFolder(t, client, h, item.UUID)
 		}
-	})
+	}
 
 	contents, err := client.ListFolderContents(h, "", sdk.ListOptions{Page: 1, Limit: 200})
 	if err != nil {

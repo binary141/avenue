@@ -38,15 +38,7 @@ func Start(fs afero.Fs) {
 	interval := shared.GetEnvDuration(intervalEnvKey, defaultSweepInterval)
 	retention := Retention()
 
-	go func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-
-		sweep(fs, retention)
-		for range ticker.C {
-			sweep(fs, retention)
-		}
-	}()
+	runEvery("trash sweeper", interval, func() { sweep(fs, retention) })
 }
 
 func sweep(fs afero.Fs, retention time.Duration) {

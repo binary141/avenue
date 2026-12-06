@@ -9,8 +9,7 @@ import (
 
 func TestLoginRejectsBadPassword(t *testing.T) {
 	t.Parallel()
-	client, h := authedClient(t)
-	_ = h // just needed to force the skip-if-unreachable / login checks above
+	client := testClient(t)
 
 	meta, err := client.LoginMeta(http.Header{})
 	if err != nil {

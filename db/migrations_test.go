@@ -7,25 +7,6 @@ import (
 	"testing"
 )
 
-func TestGetenv(t *testing.T) {
-	tests := []struct {
-		name  string
-		value string
-		want  string
-	}{
-		{name: "unset returns fallback", value: "", want: "fallback"},
-		{name: "set returns value", value: "db.internal", want: "db.internal"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("AVENUE_TEST_DB_GETENV", tt.value)
-			if got := getenv("AVENUE_TEST_DB_GETENV", "fallback"); got != tt.want {
-				t.Errorf("getenv() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 // RunMigrations applies files in lexical order, so the numeric prefixes must
 // be unique, zero-padded to the same width, and contiguous; a gap or a
 // duplicate means a migration would be skipped or ordered unexpectedly.

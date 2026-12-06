@@ -44,6 +44,17 @@ const multipartOverheadBytes = 64 << 10
 
 var errFileTooLarge = errors.New("file too large")
 
+// readFailureStatus maps a failure reading the client's request body to a
+// status: 413 when the body hit the size limit, otherwise 400 since the
+// client sent something unreadable or cut the connection.
+func readFailureStatus(err error) int {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
+}
+
 // copyAtMost copies src to dst and returns errFileTooLarge if src holds more
 // than limit bytes. A negative limit means nothing more may be written.
 func copyAtMost(dst io.Writer, src io.Reader, limit int64) (int64, error) {
@@ -117,7 +128,7 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
-	envMaxFileSize := shared.GetEnvInt64("MAX_FILE_BYTE_SIZE", shared.DEFAULTMAXFILESIZE)
+	envMaxFileSize := shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
 	var total int64
 
 	var totalUsed int64
@@ -159,11 +170,11 @@ func (s *Server) Upload(c *gin.Context) {
 
 	for {
 		part, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			respond(c, http.StatusBadRequest, "multipart read error", err)
+			respond(c, readFailureStatus(err), "multipart read error", err)
 			return
 		}
 
@@ -173,7 +184,7 @@ func (s *Server) Upload(c *gin.Context) {
 			// instead of silently truncated into a different folder UUID.
 			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes+1))
 			if err != nil {
-				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes for parent", err)
+				respond(c, readFailureStatus(err), "Unable to read multi part bytes for parent", err)
 				return
 			}
 			if len(buf) > maxParentFieldBytes {
@@ -201,7 +212,7 @@ func (s *Server) Upload(c *gin.Context) {
 			// file surfaces as io.EOF / io.ErrUnexpectedEOF with n < len(buf).
 			n, err := io.ReadFull(part, buf)
 			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes", err)
+				respond(c, readFailureStatus(err), "Unable to read multi part bytes", err)
 				return
 			}
 			contentType = http.DetectContentType(buf[:n])
@@ -229,15 +240,13 @@ func (s *Server) Upload(c *gin.Context) {
 				CreatedBy: userIDInt,
 			}
 			fileID, err = db.CreateFile(fileRecord)
-			if err == nil {
-				// CreateFile may have deduplicated the name against existing
-				// siblings; use the name it actually stored from here on.
-				filename = fileRecord.Name
-			}
 			if err != nil {
 				respond(c, http.StatusInternalServerError, "could not create file record", err)
 				return
 			}
+			// CreateFile may have deduplicated the name against existing
+			// siblings; use the name it actually stored from here on.
+			filename = fileRecord.Name
 
 			if err := shared.EnsureBlobDir(s.fs, fileID); err != nil {
 				respond(c, http.StatusInternalServerError, "could not ensure dir exists", err)
@@ -287,7 +296,7 @@ func (s *Server) Upload(c *gin.Context) {
 				}
 
 				if errors.Is(err, http.ErrBodyReadAfterClose) {
-					respond(c, http.StatusRequestEntityTooLarge, "", errors.New("file too large"))
+					respond(c, http.StatusRequestEntityTooLarge, "", errFileTooLarge)
 					return
 				}
 
@@ -421,18 +430,13 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if _, err := db.GetFolderForUser(req.Parent, userID, db.AccessEditor); err != nil {
-			respond(c, http.StatusBadRequest, "destination folder must exist", err)
+		if _, ok := requireFolderAccess(c, req.Parent, userID, db.AccessEditor); !ok {
 			return
 		}
 	}
 
 	if err := db.BulkMove([]string{fileID}, nil, req.Parent, userID); err != nil {
-		if errors.Is(err, db.ErrCrossOwnerMove) {
-			respond(c, http.StatusForbidden, "files can't be moved between different owners' drives", err)
-			return
-		}
-		respond(c, http.StatusInternalServerError, "could not move file", err)
+		respondMoveError(c, err, "file")
 		return
 	}
 
@@ -518,7 +522,7 @@ func (s *Server) GetFile(c *gin.Context) {
 
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
-	c.Header("Content-Length", fmt.Sprintf("%d", file.FileSize))
+	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
 
 	c.Writer.Flush()
 
@@ -827,10 +831,10 @@ func (s *Server) ListTrash(c *gin.Context) {
 	}
 
 	sortColumn := "deleted_at"
-	switch c.Query("sortBy") {
-	case "name":
+	switch sdk.SortBy(c.Query("sortBy")) {
+	case sdk.SortByName:
 		sortColumn = "name"
-	case "size":
+	case sdk.SortBySize:
 		sortColumn = "file_size"
 	}
 

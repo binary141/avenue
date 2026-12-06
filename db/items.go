@@ -22,7 +22,7 @@ func orderByClause(sortBy string, allowed map[string]struct{}, sortDir sdk.SortD
 	}
 	dir, err := sqlSortDirection(sortDir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("unable to build order by clause (sortBy '%s'): %w", sortBy, err)
 	}
 	return sortBy + " " + dir, nil
 }
@@ -55,7 +55,7 @@ func scanFolderItems(rows *sql.Rows) ([]sdk.FolderItem, error) {
 			&item.FileSize, &checksum, &item.ParentID, &item.OwnerID, &item.CreatedBy,
 			&item.CreatedAt, &deletedAt,
 		); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to scan folder items: %w", err)
 		}
 		item.Checksum = checksum.String
 		if deletedAt.Valid {
@@ -109,7 +109,7 @@ func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection,
 		query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $2 OFFSET $3`
 		rows, err := DB.Query(query, userID, limit, offset)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list folder items (parentID '%s', userID '%s', sortBy '%s', limit '%d', offset '%d'): %w", parentID, userID, sortBy, limit, offset, err)
 		}
 		return scanFolderItems(rows)
 	}
@@ -119,20 +119,20 @@ func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection,
 		       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,
 		       f.owner_id, 0::BIGINT AS created_by, f.created_at, f.deleted_at
 		FROM folders f
-		WHERE f.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+		WHERE f.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5)
 		  AND f.deleted_at IS NULL`
 	fileQuery := `
 		SELECT 'file' AS item_type, fi.id, fi.uuid, fi.name, fi.extension, fi.mime_type,
 		       fi.file_size, fi.checksum, COALESCE(fi.parent_id, 0) AS parent_id,
 		       0::BIGINT AS owner_id, fi.created_by, fi.created_at, fi.deleted_at
 		FROM files fi
-		WHERE fi.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+		WHERE fi.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $5)
 		  AND fi.deleted_at IS NULL`
 
 	query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $3 OFFSET $4`
-	rows, err := DB.Query(query, parentID, userID, limit, offset)
+	rows, err := DB.Query(query, parentID, userID, limit, offset, AccessViewer)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list folder items (parentID '%s', userID '%s', sortBy '%s', limit '%d', offset '%d'): %w", parentID, userID, sortBy, limit, offset, err)
 	}
 	return scanFolderItems(rows)
 }
@@ -189,7 +189,7 @@ func ListTrashedItems(userID, sortBy string, sortDir sdk.SortDirection, limit, o
 		) combined
 	`+orderBy, userID, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list trashed items (userID '%s', sortBy '%s'): %w", userID, sortBy, err)
 	}
 	return scanFolderItems(rows)
 }

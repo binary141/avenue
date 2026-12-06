@@ -49,7 +49,7 @@ func run() error {
 	server := handlers.SetupServer()
 
 	if err := shared.CheckBlobRootWritable(server.FS()); err != nil {
-		return fmt.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %w", shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR), err)
+		return fmt.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %w", shared.GetEnv(shared.ENVUPLOADDIR, shared.DEFAULTUPLOADDIR), err)
 	}
 
 	sweeper.Start(server.FS())

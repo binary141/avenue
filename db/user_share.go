@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 
 	"avenue/backend/sdk"
 )
@@ -29,7 +30,10 @@ func UpsertUserShare(resourceType, resourceUUID string, sharedBy, granteeID int6
 			RETURNING id
 		`, resourceUUID, sharedBy, granteeID, role).Scan(&id)
 	}
-	return id, err
+	if err != nil {
+		return id, fmt.Errorf("unable to upsert user share (resourceType '%s', resourceUUID '%s', sharedBy '%d', granteeID '%d'): %w", resourceType, resourceUUID, sharedBy, granteeID, err)
+	}
+	return id, nil
 }
 
 // ListUserSharesForFolder lists everyone a folder is directly shared with.
@@ -59,7 +63,7 @@ func ListUserSharesForFile(fileUUID string) ([]sdk.UserShare, error) {
 func listUserShares(query string, arg any) ([]sdk.UserShare, error) {
 	rows, err := DB.Query(query, arg)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list user shares: %w", err)
 	}
 	defer rows.Close()
 
@@ -67,7 +71,7 @@ func listUserShares(query string, arg any) ([]sdk.UserShare, error) {
 	for rows.Next() {
 		var s sdk.UserShare
 		if err := rows.Scan(&s.ID, &s.ResourceType, &s.ResourceID, &s.GranteeID, &s.GranteeEmail, &s.GranteeFirstName, &s.GranteeLastName, &s.Role, &s.CreatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list user shares: %w", err)
 		}
 		shares = append(shares, s)
 	}
@@ -81,9 +85,9 @@ func UpdateUserShareRole(shareID int64, userID, role string) error {
 	res, err := DB.Exec(`
 		UPDATE user_shares SET role = $3
 		WHERE id = $1
-		  AND ((folder_id IS NOT NULL AND folder_access(folder_id, $2::BIGINT) = 3)
-		    OR (file_id IS NOT NULL AND file_access(file_id, $2::BIGINT) = 3))
-	`, shareID, userID, role)
+		  AND ((folder_id IS NOT NULL AND folder_access(folder_id, $2::BIGINT) = $4)
+		    OR (file_id IS NOT NULL AND file_access(file_id, $2::BIGINT) = $4))
+	`, shareID, userID, role, AccessOwner)
 	return requireRowsAffected(res, err)
 }
 
@@ -95,19 +99,19 @@ func DeleteUserShare(shareID int64, userID string) error {
 		DELETE FROM user_shares
 		WHERE id = $1
 		  AND (grantee_id = $2::BIGINT
-		    OR (folder_id IS NOT NULL AND folder_access(folder_id, $2::BIGINT) = 3)
-		    OR (file_id IS NOT NULL AND file_access(file_id, $2::BIGINT) = 3))
-	`, shareID, userID)
+		    OR (folder_id IS NOT NULL AND folder_access(folder_id, $2::BIGINT) = $3)
+		    OR (file_id IS NOT NULL AND file_access(file_id, $2::BIGINT) = $3))
+	`, shareID, userID, AccessOwner)
 	return requireRowsAffected(res, err)
 }
 
 func requireRowsAffected(res sql.Result, err error) error {
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to run statement: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to check rows affected: %w", err)
 	}
 	if n == 0 {
 		return sql.ErrNoRows
@@ -138,7 +142,7 @@ func ListSharedWithUser(userID string) ([]sdk.SharedWithMeItem, error) {
 		ORDER BY created_at DESC, id DESC
 	`, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list shared with user: %w", err)
 	}
 	defer rows.Close()
 
@@ -146,7 +150,7 @@ func ListSharedWithUser(userID string) ([]sdk.SharedWithMeItem, error) {
 	for rows.Next() {
 		var it sdk.SharedWithMeItem
 		if err := rows.Scan(&it.ShareID, &it.Type, &it.UUID, &it.Name, &it.Extension, &it.MimeType, &it.FileSize, &it.Role, &it.SharedByID, &it.SharedByEmail, &it.SharedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list shared with user: %w", err)
 		}
 		items = append(items, it)
 	}

@@ -19,6 +19,7 @@ import (
 	"avenue/backend/shared"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/spf13/afero"
 )
 
@@ -94,7 +95,7 @@ func (s *Server) InitUpload(c *gin.Context) {
 		return
 	}
 
-	envMaxFileSize := shared.GetEnvInt64("MAX_FILE_BYTE_SIZE", shared.DEFAULTMAXFILESIZE)
+	envMaxFileSize := shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
 	var totalUsed int64
 	if owner.Quota != 0 {
 		totalUsed, err = db.GetUserUsage(ownerID)
@@ -114,7 +115,7 @@ func (s *Server) InitUpload(c *gin.Context) {
 		return
 	}
 	if req.Size > maxFileSize {
-		respond(c, http.StatusRequestEntityTooLarge, "", errors.New("file too large"))
+		respond(c, http.StatusRequestEntityTooLarge, "", errFileTooLarge)
 		return
 	}
 
@@ -168,9 +169,9 @@ func (s *Server) UploadStatus(c *gin.Context) {
 }
 
 // loadUploadSession fetches the upload session named by the :uploadID param,
-// scoped to the requesting user, writing a 404 and returning ok=false if it
-// doesn't exist (already completed, expired and swept, or belongs to someone
-// else).
+// scoped to the requesting user, writing a 400 for a malformed id or a 404
+// and returning ok=false if it doesn't exist (already completed, expired and
+// swept, or belongs to someone else).
 func (s *Server) loadUploadSession(c *gin.Context) (int64, *db.UploadSession, bool) {
 	userIDInt, err := requestUserIDInt(c)
 	if err != nil {
@@ -178,7 +179,13 @@ func (s *Server) loadUploadSession(c *gin.Context) (int64, *db.UploadSession, bo
 		return 0, nil, false
 	}
 
-	session, err := db.GetUploadSession(c.Param("uploadID"), userIDInt)
+	uploadID := c.Param("uploadID")
+	if _, err := uuid.Parse(uploadID); err != nil {
+		respond(c, http.StatusBadRequest, "invalid upload id", nil)
+		return 0, nil, false
+	}
+
+	session, err := db.GetUploadSession(uploadID, userIDInt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "upload session not found", nil)
@@ -190,26 +197,21 @@ func (s *Server) loadUploadSession(c *gin.Context) (int64, *db.UploadSession, bo
 	return userIDInt, session, true
 }
 
-// chunkChecksumHeader carries a per-chunk integrity check, formatted as
-// "sha256:<hex digest>" of the chunk's exact bytes. It lets UploadChunk catch
-// a corrupted chunk immediately (so the client can cheaply resend just that
+// parseChunkChecksum extracts the hex sha256 digest from an
+// sdk.ChunkChecksumHeader value. The header lets UploadChunk catch a
+// corrupted chunk immediately (so the client can cheaply resend just that
 // chunk) instead of only finding out via CompleteUpload's whole-file hash
 // after every chunk has already landed.
-const chunkChecksumHeader = "X-Chunk-Checksum"
-
-// parseChunkChecksum extracts the hex sha256 digest from a chunkChecksumHeader
-// value.
 func parseChunkChecksum(header string) (string, error) {
-	const prefix = "sha256:"
-	if !strings.HasPrefix(header, prefix) {
-		return "", fmt.Errorf("missing or malformed %s header", chunkChecksumHeader)
+	if !strings.HasPrefix(header, sdk.ChunkChecksumPrefix) {
+		return "", fmt.Errorf("missing or malformed %s header", sdk.ChunkChecksumHeader)
 	}
-	sum := strings.TrimPrefix(header, prefix)
+	sum := strings.TrimPrefix(header, sdk.ChunkChecksumPrefix)
 	if len(sum) != hex.EncodedLen(sha256.Size) {
-		return "", fmt.Errorf("invalid checksum length in %s header", chunkChecksumHeader)
+		return "", fmt.Errorf("invalid checksum length in %s header", sdk.ChunkChecksumHeader)
 	}
 	if _, err := hex.DecodeString(sum); err != nil {
-		return "", fmt.Errorf("invalid checksum encoding in %s header", chunkChecksumHeader)
+		return "", fmt.Errorf("invalid checksum encoding in %s header", sdk.ChunkChecksumHeader)
 	}
 	return sum, nil
 }
@@ -242,7 +244,7 @@ func (s *Server) UploadChunk(c *gin.Context) {
 		return
 	}
 
-	wantChecksum, err := parseChunkChecksum(c.GetHeader(chunkChecksumHeader))
+	wantChecksum, err := parseChunkChecksum(c.GetHeader(sdk.ChunkChecksumHeader))
 	if err != nil {
 		respond(c, http.StatusBadRequest, "invalid chunk checksum header", err)
 		return
@@ -380,7 +382,7 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 
 	sniff := make([]byte, shared.CONTENTSNIFFLEN)
 	n, err := io.ReadAtLeast(src, sniff, 1)
-	if err != nil && err != io.ErrUnexpectedEOF {
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		respond(c, http.StatusInternalServerError, "could not read uploaded blob", err)
 		return
 	}

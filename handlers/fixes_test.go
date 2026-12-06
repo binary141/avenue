@@ -49,18 +49,26 @@ func TestSetupRoutesWithoutAllowedOriginsDoesNotPanic(t *testing.T) {
 	s.SetupRoutes()
 }
 
+const (
+	// The sweep runs at most once per window, so the poll waits a little longer
+	// than the window between nudges; the timeout is generous for slow machines.
+	dropKeysWindow  = 50 * time.Millisecond
+	dropKeysPoll    = 60 * time.Millisecond
+	dropKeysTimeout = 3 * time.Second
+)
+
 func TestSlidingWindowLimiterDropsUnusedKeys(t *testing.T) {
 	t.Parallel()
 
-	l := newSlidingWindowLimiter(5, 50*time.Millisecond)
+	l := newSlidingWindowLimiter(5, dropKeysWindow)
 	for _, key := range []string{"a", "b", "c"} {
 		l.allow(key)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(dropKeysTimeout)
 	for {
 		// A call on an unrelated key triggers the once-per-window sweep.
-		time.Sleep(60 * time.Millisecond)
+		time.Sleep(dropKeysPoll)
 		l.allow("live")
 
 		l.mu.Lock()
@@ -70,7 +78,7 @@ func TestSlidingWindowLimiterDropsUnusedKeys(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for stale keys to be dropped; %d keys remain", size)
+			t.Fatalf("timed out after %s waiting for stale keys to be dropped; %d keys remain", dropKeysTimeout, size)
 		}
 	}
 }

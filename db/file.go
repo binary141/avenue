@@ -31,7 +31,7 @@ func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (st
 	}
 	rows, err := q.Query(query, args...)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("unable to find next available file name: %w", err)
 	}
 	defer rows.Close()
 
@@ -39,12 +39,12 @@ func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (st
 	for rows.Next() {
 		var n string
 		if err := rows.Scan(&n); err != nil {
-			return "", err
+			return "", fmt.Errorf("unable to find next available file name: %w", err)
 		}
 		existing[n] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("unable to find next available file name: %w", err)
 	}
 
 	if _, ok := existing[name]; !ok {
@@ -94,7 +94,7 @@ func createFileTx(tx *sqlx.Tx, file *sdk.File) error {
 
 	name, err := nextAvailableFileName(tx, file.Parent, file.Name, file.Extension)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to create file: %w", err)
 	}
 	file.Name = name
 
@@ -108,14 +108,17 @@ func createFileTx(tx *sqlx.Tx, file *sdk.File) error {
 		RETURNING id
 	`, file.UUID, file.Name, file.Extension, file.MimeType, file.FileSize, file.Parent, file.CreatedBy, file.Checksum).Scan(&file.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to create file: %w", err)
 	}
 
 	_, err = tx.Exec(
 		`UPDATE users SET space_used = GREATEST(0, space_used + $2), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`,
 		file.CreatedBy, file.FileSize,
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to update usage for created file: %w", err)
+	}
+	return nil
 }
 
 func GetFileByID(id, creatorID string) (*sdk.File, error) {
@@ -126,7 +129,7 @@ func GetFileByID(id, creatorID string) (*sdk.File, error) {
 		FROM files WHERE uuid=$1 AND created_by=$2::BIGINT AND deleted_at IS NULL
 	`, id, creatorID).Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to get file by id: %w", err)
 	}
 	f.Checksum = checksum.String
 	return &f, nil
@@ -148,10 +151,10 @@ func GetFileByIDForUser(id, userID string) (*sdk.File, error) {
 		FROM files f
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.uuid=$1 AND f.deleted_at IS NULL
-		  AND file_access(f.id, $2::BIGINT) >= 1
-	`, id, userID).Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt, &parent)
+		  AND file_access(f.id, $2::BIGINT) >= $3
+	`, id, userID, AccessViewer).Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt, &parent)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to get file by id for user: %w", err)
 	}
 	f.Parent = parent.String
 	f.Checksum = checksum.String
@@ -166,7 +169,7 @@ func GetFileByIDPublic(id string) (*sdk.File, error) {
 		FROM files WHERE uuid=$1 AND deleted_at IS NULL
 	`, id).Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to get file by id public: %w", err)
 	}
 	f.Checksum = checksum.String
 	return &f, nil
@@ -176,9 +179,10 @@ func ListFiles(creatorID string) ([]sdk.File, error) {
 	rows, err := DB.Query(`
 		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
 		FROM files WHERE created_by=$1::BIGINT AND deleted_at IS NULL
+		ORDER BY name, id
 	`, creatorID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list files: %w", err)
 	}
 	defer rows.Close()
 
@@ -187,7 +191,7 @@ func ListFiles(creatorID string) ([]sdk.File, error) {
 		var f sdk.File
 		var checksum sql.NullString
 		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list files: %w", err)
 		}
 		f.Checksum = checksum.String
 		files = append(files, f)
@@ -200,7 +204,10 @@ func ListFiles(creatorID string) ([]sdk.File, error) {
 // facing deletes go through TrashFile/TrashFileForUser instead.
 func DeleteFile(id, creatorID string) error {
 	_, err := DB.Exec(`DELETE FROM files WHERE uuid=$1 AND created_by=$2::BIGINT`, id, creatorID)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete file (id '%s', creatorID '%s'): %w", id, creatorID, err)
+	}
+	return nil
 }
 
 // TrashFileForUser soft-deletes a file if the user owns it or has edit access
@@ -209,7 +216,7 @@ func DeleteFile(id, creatorID string) error {
 func TrashFileForUser(id, userID string) error {
 	tx, err := DB.Beginx()
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to trash file for user (id '%s', userID '%s'): %w", id, userID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -218,16 +225,16 @@ func TrashFileForUser(id, userID string) error {
 		  AND file_can_restructure(id, $2::BIGINT)
 	`, id, userID)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to trash file for user (id '%s', userID '%s'): %w", id, userID, err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return err
+		return fmt.Errorf("unable to trash file for user (id '%s', userID '%s'): %w", id, userID, err)
 	} else if n == 0 {
 		return sql.ErrNoRows
 	}
 
 	if _, err := tx.Exec(`DELETE FROM share_links WHERE file_id = (SELECT id FROM files WHERE uuid=$1)`, id); err != nil {
-		return err
+		return fmt.Errorf("unable to trash file for user (id '%s', userID '%s'): %w", id, userID, err)
 	}
 
 	return tx.Commit()
@@ -237,13 +244,13 @@ func TrashFileForUser(id, userID string) error {
 func RestoreFileForUser(id, userID string) error {
 	res, err := DB.Exec(`
 		UPDATE files SET deleted_at = NULL WHERE uuid=$1 AND deleted_at IS NOT NULL
-		  AND file_access(id, $2::BIGINT) = 3
-	`, id, userID)
+		  AND file_access(id, $2::BIGINT) = $3
+	`, id, userID, AccessOwner)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to restore file for user (id '%s', userID '%s'): %w", id, userID, err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return err
+		return fmt.Errorf("unable to restore file for user (id '%s', userID '%s'): %w", id, userID, err)
 	} else if n == 0 {
 		return sql.ErrNoRows
 	}
@@ -257,11 +264,11 @@ func PurgeFileForUser(id, userID string) (*sdk.File, error) {
 	var f sdk.File
 	err := DB.QueryRow(`
 		DELETE FROM files WHERE uuid=$1 AND deleted_at IS NOT NULL
-		  AND file_access(id, $2::BIGINT) = 3
+		  AND file_access(id, $2::BIGINT) = $3
 		RETURNING uuid, created_by, file_size
-	`, id, userID).Scan(&f.UUID, &f.CreatedBy, &f.FileSize)
+	`, id, userID, AccessOwner).Scan(&f.UUID, &f.CreatedBy, &f.FileSize)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to purge file for user: %w", err)
 	}
 	return &f, nil
 }
@@ -280,7 +287,7 @@ func ListTrashedFiles(userID string) ([]sdk.File, error) {
 		ORDER BY f.deleted_at DESC, f.id DESC
 	`, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list trashed files: %w", err)
 	}
 	defer rows.Close()
 
@@ -289,7 +296,7 @@ func ListTrashedFiles(userID string) ([]sdk.File, error) {
 		var f sdk.File
 		var checksum sql.NullString
 		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt, &f.DeletedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list trashed files: %w", err)
 		}
 		f.Checksum = checksum.String
 		files = append(files, f)
@@ -308,7 +315,10 @@ func CountTrashedFiles(userID string) (int, error) {
 		WHERE f.created_by = $1::BIGINT AND f.deleted_at IS NOT NULL
 		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
 	`, userID).Scan(&count)
-	return count, err
+	if err != nil {
+		return count, fmt.Errorf("unable to count trashed files: %w", err)
+	}
+	return count, nil
 }
 
 // ListExpiredTrashedFiles returns files that have been sitting in the trash
@@ -323,9 +333,10 @@ func ListExpiredTrashedFiles(cutoff time.Time) ([]sdk.File, error) {
 		LEFT JOIN folders p ON p.id = f.parent_id
 		WHERE f.deleted_at IS NOT NULL AND f.deleted_at < $1
 		  AND p.deleted_at IS NULL -- also true when the LEFT JOIN found no parent row
+		ORDER BY f.id
 	`, cutoff)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list expired trashed files: %w", err)
 	}
 	defer rows.Close()
 
@@ -333,7 +344,7 @@ func ListExpiredTrashedFiles(cutoff time.Time) ([]sdk.File, error) {
 	for rows.Next() {
 		var f sdk.File
 		if err := rows.Scan(&f.UUID, &f.CreatedBy, &f.FileSize); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list expired trashed files: %w", err)
 		}
 		files = append(files, f)
 	}
@@ -347,9 +358,10 @@ func ListChildFilePublic(parentID string) ([]sdk.File, error) {
 		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
 		FROM files
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND deleted_at IS NULL) AND deleted_at IS NULL
+		ORDER BY name, id
 	`, parentID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list child file public: %w", err)
 	}
 	defer rows.Close()
 
@@ -358,7 +370,7 @@ func ListChildFilePublic(parentID string) ([]sdk.File, error) {
 		var f sdk.File
 		var checksum sql.NullString
 		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list child file public: %w", err)
 		}
 		f.Checksum = checksum.String
 		files = append(files, f)
@@ -376,15 +388,21 @@ func CountChildFiles(parentID, userID string) (int, error) {
 		err := DB.QueryRow(`
 			SELECT COUNT(*) FROM files WHERE parent_id IS NULL AND created_by=$1::BIGINT AND deleted_at IS NULL
 		`, userID).Scan(&count)
-		return count, err
+		if err != nil {
+			return count, fmt.Errorf("unable to count child files: %w", err)
+		}
+		return count, nil
 	}
 
 	err := DB.QueryRow(`
 		SELECT COUNT(*) FROM files
-		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $3)
 		  AND deleted_at IS NULL
-	`, parentID, userID).Scan(&count)
-	return count, err
+	`, parentID, userID, AccessViewer).Scan(&count)
+	if err != nil {
+		return count, fmt.Errorf("unable to count child files: %w", err)
+	}
+	return count, nil
 }
 
 // escapeLikePattern escapes LIKE wildcard characters so user input is
@@ -402,21 +420,23 @@ func SearchChildFiles(parentID, userID, namePrefix string) ([]sdk.File, error) {
 	query := `
 		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
 		FROM files
-		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $3::BIGINT) >= 1)
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $3::BIGINT) >= $4)
 		  AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
+		ORDER BY name, id
 	`
-	args := []any{parentID, pattern, userID}
+	args := []any{parentID, pattern, userID, AccessViewer}
 	if parentID == "" {
 		query = `
 		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
 		FROM files
 		WHERE parent_id IS NULL AND created_by=$1::BIGINT AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
+		ORDER BY name, id
 	`
 		args = []any{userID, pattern}
 	}
 	rows, err := DB.Query(query, args...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to search child files: %w", err)
 	}
 	defer rows.Close()
 
@@ -425,7 +445,7 @@ func SearchChildFiles(parentID, userID, namePrefix string) ([]sdk.File, error) {
 		var f sdk.File
 		var checksum sql.NullString
 		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to search child files: %w", err)
 		}
 		f.Checksum = checksum.String
 		files = append(files, f)
@@ -444,13 +464,13 @@ func UpdateFile(f sdk.File, userID string) error {
 			                 ELSE (SELECT id FROM folders WHERE uuid = $6)
 			            END
 		WHERE uuid=$1
-		  AND file_access(id, $8::BIGINT) >= 2
-	`, f.UUID, f.Name, f.Extension, f.MimeType, f.FileSize, f.Parent, sql.NullString{String: f.Checksum, Valid: f.Checksum != ""}, userID)
+		  AND file_access(id, $8::BIGINT) >= $9
+	`, f.UUID, f.Name, f.Extension, f.MimeType, f.FileSize, f.Parent, sql.NullString{String: f.Checksum, Valid: f.Checksum != ""}, userID, AccessEditor)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to update file (userID '%s'): %w", userID, err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return err
+		return fmt.Errorf("unable to update file (userID '%s'): %w", userID, err)
 	} else if n == 0 {
 		return sql.ErrNoRows
 	}
@@ -472,7 +492,7 @@ type FileBlobRef struct {
 func ListAllFileBlobRefs() ([]FileBlobRef, error) {
 	rows, err := DB.Query(`SELECT uuid, created_by, file_size, checksum FROM files`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list all file blob refs: %w", err)
 	}
 	defer rows.Close()
 
@@ -481,7 +501,7 @@ func ListAllFileBlobRefs() ([]FileBlobRef, error) {
 		var ref FileBlobRef
 		var checksum sql.NullString
 		if err := rows.Scan(&ref.UUID, &ref.CreatedBy, &ref.FileSize, &checksum); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list all file blob refs: %w", err)
 		}
 		ref.Checksum = checksum.String
 		refs = append(refs, ref)
@@ -493,5 +513,8 @@ func ListAllFileBlobRefs() ([]FileBlobRef, error) {
 // blob-storage maintenance tasks.
 func SetFileChecksum(uuid, checksum string) error {
 	_, err := DB.Exec(`UPDATE files SET checksum=$2 WHERE uuid=$1`, uuid, checksum)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to set file checksum (uuid '%s', checksum '%s'): %w", uuid, checksum, err)
+	}
+	return nil
 }

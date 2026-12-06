@@ -14,6 +14,14 @@ import (
 // per-request overhead against how much a single failed chunk has to re-send.
 const DefaultUploadChunkSize = 16 * 1024 * 1024
 
+const (
+	// ChunkChecksumHeader carries a per-chunk integrity check, formatted as
+	// ChunkChecksumPrefix followed by the hex sha256 digest of the chunk's
+	// exact bytes.
+	ChunkChecksumHeader = "X-Chunk-Checksum"
+	ChunkChecksumPrefix = "sha256:"
+)
+
 // InitUpload starts a new chunked upload session for a file of the given
 // size. Send its bytes with UploadChunk, then call CompleteUpload once every
 // byte has landed. Prefer UploadFileChunked for the common case of sending a
@@ -62,7 +70,7 @@ func (c *Client) UploadChunk(h http.Header, uploadID string, start, end, totalSi
 		req.Header[k] = v
 	}
 	req.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end-1, totalSize))
-	req.Header.Set("X-Chunk-Checksum", "sha256:"+checksum)
+	req.Header.Set(ChunkChecksumHeader, ChunkChecksumPrefix+checksum)
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

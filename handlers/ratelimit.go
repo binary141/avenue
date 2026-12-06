@@ -6,6 +6,20 @@ import (
 	"time"
 )
 
+const (
+	loginIPMaxAttempts = 20
+	loginIPWindow      = time.Minute
+
+	loginEmailMaxAttempts = 5
+	loginEmailWindow      = 15 * time.Minute
+
+	forgotPasswordIPMaxAttempts = 5
+	forgotPasswordIPWindow      = 15 * time.Minute
+
+	forgotPasswordEmailMaxAttempts = 3
+	forgotPasswordEmailWindow      = time.Hour
+)
+
 // slidingWindowLimiter counts recent events per key and rejects once a key
 // exceeds max events within window. It's process-local (no shared store),
 // which is sufficient for Avenue's single-instance deployment model and
@@ -58,20 +72,6 @@ func (l *slidingWindowLimiter) reset(key string) {
 	defer l.mu.Unlock()
 	delete(l.events, key)
 }
-
-const (
-	loginIPMaxAttempts = 20
-	loginIPWindow      = time.Minute
-
-	loginEmailMaxAttempts = 5
-	loginEmailWindow      = 15 * time.Minute
-
-	forgotPasswordIPMaxAttempts = 5
-	forgotPasswordIPWindow      = 15 * time.Minute
-
-	forgotPasswordEmailMaxAttempts = 3
-	forgotPasswordEmailWindow      = time.Hour
-)
 
 // Separate IP and per-account limiters: the IP limiter slows down a single
 // attacker, while the per-account limiter stops credential-stuffing spread

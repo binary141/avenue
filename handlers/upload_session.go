@@ -22,6 +22,9 @@ import (
 	"github.com/spf13/afero"
 )
 
+// blobFileMode is the permission for upload blobs opened for chunk writes.
+const blobFileMode = 0o644
+
 type initUploadRequest struct {
 	Name   string `json:"name" binding:"required"`
 	Size   int64  `json:"size" binding:"required"`
@@ -33,9 +36,6 @@ type initUploadResponse struct {
 	BytesReceived  int64           `json:"bytesReceived"`
 	ReceivedRanges []db.ChunkRange `json:"receivedRanges,omitempty"`
 }
-
-// blobFileMode is the permission for upload blobs opened for chunk writes.
-const blobFileMode = 0o644
 
 // parseContentRange parses a "bytes start-end/total" Content-Range header
 // value, as sent by the chunked upload client for each chunk it PUTs.

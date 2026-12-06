@@ -15,15 +15,6 @@ const listenAddr = ":8080"
 
 var frontendFS embed.FS
 
-func configureEmail() {
-	sender, err := email.NewSESSender()
-	if err != nil {
-		logger.Warnf("email sender not configured: %v", err)
-		return
-	}
-	email.Default = sender
-}
-
 func main() {
 	if err := db.Connect(); err != nil {
 		logger.Errorf("db connect: %v", err)
@@ -39,7 +30,12 @@ func main() {
 		logger.Warnf("upsert root user: %v", err)
 	}
 
-	configureEmail()
+	sender, err := email.NewSESSender()
+	if err != nil {
+		logger.Warnf("email sender not configured: %v", err)
+	} else {
+		email.Default = sender
+	}
 
 	server := handlers.SetupServer()
 

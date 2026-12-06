@@ -31,8 +31,9 @@ const maxParentFieldBytes = 1024
 
 // computeUploadLimit derives the max upload size a user may use for a single
 // request. A quota of 0 means unlimited, so the limit is just envMax. With a
-// non-zero quota, usage at or beyond it reports overQuota=true; otherwise the
-// limit is whichever is smaller of the remaining quota and envMax.
+// non-zero quota, usage at or beyond it returns true for the second value
+// (over quota); otherwise the limit is whichever is smaller of the remaining
+// quota and envMax.
 func computeUploadLimit(quota, used, envMax int64) (int64, bool) {
 	if quota == 0 {
 		return envMax, false
@@ -122,9 +123,15 @@ func (s *Server) Upload(c *gin.Context) {
 
 		switch part.FormName() {
 		case "parent":
-			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes))
+			// Read one byte past the max so an oversized value is rejected
+			// instead of silently truncated into a different folder UUID.
+			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes+1))
 			if err != nil {
 				respond(c, http.StatusInternalServerError, "Unable to read multi part bytes for parent", err)
+				return
+			}
+			if len(buf) > maxParentFieldBytes {
+				respond(c, http.StatusBadRequest, "parent field too large", nil)
 				return
 			}
 			parent = string(buf)

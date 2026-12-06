@@ -13,7 +13,8 @@ import (
 // (see db.FolderAccess). A user with no access at all — including for a folder
 // that doesn't exist — gets a 404 so folder ids can't be probed; a user who
 // can see it but not do this to it gets a 403. On failure it writes the
-// response and returns ok=false; otherwise it returns the user's access level.
+// response and returns false; otherwise it returns the user's access level and
+// true.
 func requireFolderAccess(c *gin.Context, folderID, userID string, minAccess int) (int, bool) {
 	level, err := db.FolderAccess(folderID, userID)
 	if err != nil {
@@ -52,7 +53,8 @@ func checkAccess(c *gin.Context, level, minAccess int, kind string) bool {
 // The owner is the caller for their own drive, and the folder's owner for a
 // folder shared with the caller — the file lives in the owner's tree, so it's
 // recorded as theirs and counts against their quota, not the uploader's.
-// On failure it writes the response and returns ok=false.
+// It returns the owner's ID and true; on failure it writes the response and
+// returns false.
 func resolveUploadOwner(c *gin.Context, userID, parent string) (int64, bool) {
 	if parent == "" {
 		id, err := strconv.ParseInt(userID, 10, 64)

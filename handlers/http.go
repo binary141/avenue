@@ -158,7 +158,7 @@ func requestSessionToken(c *gin.Context, allowQueryToken bool) (string, bool) {
 // routes where URLs are widely shared and logged. Returns (userID, true) if
 // valid, (0, false) if not.
 func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
-	allowQueryToken := true
+	allowQueryToken := false
 	token, ok := requestSessionToken(c, allowQueryToken)
 	if !ok {
 		return 0, false
@@ -171,7 +171,7 @@ func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
 }
 
 func (s *Server) isAuthenticated(c *gin.Context) bool {
-	allowQueryToken := true
+	allowQueryToken := false
 	token, ok := requestSessionToken(c, allowQueryToken)
 	if !ok {
 		return false

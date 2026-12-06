@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version: 22 # matches engines in package.json; .nvmrc is gitignored
           cache: npm
       - run: npm ci
       # Not `npm run lint`: that script passes --fix, which would hide problems in CI.

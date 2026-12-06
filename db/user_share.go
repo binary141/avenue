@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"fmt"
 
 	"avenue/backend/sdk"
@@ -85,8 +84,9 @@ func UpdateUserShareRole(shareID int64, userID, role string) error {
 	res, err := DB.Exec(`
 		UPDATE user_shares SET role = $3
 		WHERE id = $1
-		  AND ((folder_id IS NOT NULL AND folder_access(folder_id, $2::BIGINT) = $4)
-		    OR (file_id IS NOT NULL AND file_access(file_id, $2::BIGINT) = $4))
+		  AND CASE WHEN folder_id IS NOT NULL
+		           THEN folder_access(folder_id, $2::BIGINT)
+		           ELSE file_access(file_id, $2::BIGINT) END = $4
 	`, shareID, userID, role, AccessOwner)
 	return requireRowsAffected(res, err)
 }
@@ -94,29 +94,19 @@ func UpdateUserShareRole(shareID int64, userID, role string) error {
 // DeleteUserShare removes grant shareID. Either the resource's owner
 // (revoking it) or the grantee themselves (leaving the share) may do so.
 // Returns sql.ErrNoRows if there's no such grant or userID is neither.
+//
+// A grant is on exactly one of folder_id/file_id. The CASE short-circuits for
+// the grantee (who is always allowed) and otherwise requires owner access to
+// whichever resource the grant is on; it replaces an OR of three conditions.
 func DeleteUserShare(shareID int64, userID string) error {
 	res, err := DB.Exec(`
 		DELETE FROM user_shares
 		WHERE id = $1
-		  AND (grantee_id = $2::BIGINT
-		    OR (folder_id IS NOT NULL AND folder_access(folder_id, $2::BIGINT) = $3)
-		    OR (file_id IS NOT NULL AND file_access(file_id, $2::BIGINT) = $3))
+		  AND CASE WHEN grantee_id = $2::BIGINT THEN $3::INT
+		           WHEN folder_id IS NOT NULL THEN folder_access(folder_id, $2::BIGINT)
+		           ELSE file_access(file_id, $2::BIGINT) END = $3::INT
 	`, shareID, userID, AccessOwner)
 	return requireRowsAffected(res, err)
-}
-
-func requireRowsAffected(res sql.Result, err error) error {
-	if err != nil {
-		return fmt.Errorf("unable to run statement: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("unable to check rows affected: %w", err)
-	}
-	if n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
 }
 
 // ListSharedWithUser returns the files and folders other users have shared

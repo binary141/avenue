@@ -169,7 +169,9 @@ func DeleteSessionsForUser(userID int64) error {
 }
 
 // DeleteExpiredSessions removes every session that is expired or has been
-// marked invalid, and returns how many rows were removed.
+// marked invalid, and returns how many rows were removed. Both conditions
+// remove the row independently, so the OR here is a plain union and not a
+// nullable-filter pattern.
 func DeleteExpiredSessions() (int64, error) {
 	res, err := DB.Exec(`DELETE FROM sessions WHERE expires_at < $1 OR is_valid = false`, time.Now().Unix())
 	if err != nil {

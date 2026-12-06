@@ -14,6 +14,27 @@ import (
 	"github.com/lib/pq"
 )
 
+// ZipFileEntry is a file within a folder download, along with its path
+// relative to the root of the zip archive (rooted at the downloaded folder
+// itself, so nested subfolders are preserved).
+type ZipFileEntry struct {
+	UUID      string
+	Name      string
+	CreatedBy int64
+	CreatedAt time.Time
+	DirPath   string
+}
+
+// ErrCrossOwnerMove is returned by BulkMove when an item would end up in a
+// different owner's tree than it came from — e.g. an editor moving something
+// out of a folder shared with them into their own drive. Quota and ownership
+// are tracked per tree owner, so that isn't a plain move.
+var ErrCrossOwnerMove = errors.New("cannot move items between different owners' drives")
+
+// ErrMoveIntoSelf is returned by BulkMove when a folder would be moved into
+// itself or one of its own descendants.
+var ErrMoveIntoSelf = errors.New("cannot move a folder into itself or one of its own subfolders")
+
 func CreateFolder(f *sdk.Folder) (string, error) {
 	if f.UUID == "" {
 		f.UUID = uuid.NewString()
@@ -88,17 +109,6 @@ func folderSubtreeIDs(q sqlx.Queryer, rootID int64) ([]int64, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
-}
-
-// ZipFileEntry is a file within a folder download, along with its path
-// relative to the root of the zip archive (rooted at the downloaded folder
-// itself, so nested subfolders are preserved).
-type ZipFileEntry struct {
-	UUID      string
-	Name      string
-	CreatedBy int64
-	CreatedAt time.Time
-	DirPath   string
 }
 
 // ListFolderFilesForZip returns every file nested (at any depth) under
@@ -336,16 +346,6 @@ func BulkRestore(fileIDs, folderIDs []string, userID string) error {
 
 	return tx.Commit()
 }
-
-// ErrCrossOwnerMove is returned by BulkMove when an item would end up in a
-// different owner's tree than it came from — e.g. an editor moving something
-// out of a folder shared with them into their own drive. Quota and ownership
-// are tracked per tree owner, so that isn't a plain move.
-var ErrCrossOwnerMove = errors.New("cannot move items between different owners' drives")
-
-// ErrMoveIntoSelf is returned by BulkMove when a folder would be moved into
-// itself or one of its own descendants.
-var ErrMoveIntoSelf = errors.New("cannot move a folder into itself or one of its own subfolders")
 
 // BulkMove moves the given files and folders to a new parent folder (or the
 // root, if parent is "") for userID in a single transaction. userID needs edit

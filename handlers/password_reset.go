@@ -21,6 +21,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// errPublicBaseURLNotConfigured is returned when no trusted base URL for
+// outgoing links is available.
+var errPublicBaseURLNotConfigured = errors.New("PUBLIC_BASE_URL is not set and ALLOWED_ORIGINS has no entry to fall back to")
+
 //go:embed templates/forgot_password.html
 var forgotPasswordTmplFS embed.FS
 
@@ -35,10 +39,6 @@ func forgotPasswordHTML(resetURL string) string {
 	}
 	return buf.String()
 }
-
-// errPublicBaseURLNotConfigured is returned when no trusted base URL for
-// outgoing links is available.
-var errPublicBaseURLNotConfigured = errors.New("PUBLIC_BASE_URL is not set and ALLOWED_ORIGINS has no entry to fall back to")
 
 // publicBaseURL returns the trusted origin used to build links in emails.
 // It must never come from the request: the Host header is client-controlled,

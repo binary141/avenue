@@ -23,6 +23,34 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// errInvalidCredentials is returned by authorize for an unknown email or a
+// wrong password, which callers must not tell apart.
+var errInvalidCredentials = errors.New("invalid credentials")
+
+// dummyPasswordHash is compared against when an email is unknown, so a miss
+// costs the same bcrypt work as a hit and response time doesn't reveal which
+// emails are registered.
+const dummyPasswordHash = "$2a$10$En3Sc1SUafdCuiJkeqpQ/eFlYNEGbXCfMFZePoJzWEqEeah/INmPW" // bcrypt of a throwaway password, cost 10
+
+// adminCallerKey is the gin context key under which adminRequired stores the
+// authenticated admin (an sdk.User) for handlers that need the caller.
+const adminCallerKey = "adminCaller"
+
+// errEmailExists is returned when an email address is already taken.
+var errEmailExists = db.ErrEmailTaken
+
+// Sentinel errors for profile update rules, so the handler can map each to a
+// status code.
+var (
+	errEditOtherUserForbidden = errors.New("only admin users can edit another user's information")
+	errLastAdmin              = errors.New("application requires at least one admin user")
+)
+
+// profilePath is bound from the :userID route param, when the route has one.
+type profilePath struct {
+	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
+}
+
 //go:embed templates/user_created.html
 var userCreatedTmplFS embed.FS
 
@@ -111,27 +139,12 @@ func (s *Server) login(c *gin.Context, clientType string) {
 	})
 }
 
-// errInvalidCredentials is returned by authorize for an unknown email or a
-// wrong password, which callers must not tell apart.
-var errInvalidCredentials = errors.New("invalid credentials")
-
-// dummyPasswordHash is compared against when an email is unknown, so a miss
-// costs the same bcrypt work as a hit and response time doesn't reveal which
-// emails are registered.
-var dummyPasswordHash = func() []byte {
-	h, err := bcrypt.GenerateFromPassword([]byte("avenue-dummy-password"), bcrypt.DefaultCost)
-	if err != nil {
-		panic(fmt.Sprintf("unable to generate dummy password hash: %v", err))
-	}
-	return h
-}()
-
 // authorize checks email and password. It returns errInvalidCredentials when
 // they don't match and any other error for a database failure.
 func (s *Server) authorize(email, password string) (sdk.User, error) {
 	user, err := db.GetUserByEmail(email)
 	if errors.Is(err, sql.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(password))
 		return sdk.User{}, errInvalidCredentials
 	}
 	if err != nil {
@@ -224,20 +237,6 @@ func (s *Server) Register(c *gin.Context) {
 
 	c.JSON(http.StatusCreated, u)
 }
-
-// adminCallerKey is the gin context key under which adminRequired stores the
-// authenticated admin (an sdk.User) for handlers that need the caller.
-const adminCallerKey = "adminCaller"
-
-// errEmailExists is returned when an email address is already taken.
-var errEmailExists = db.ErrEmailTaken
-
-// Sentinel errors for profile update rules, so the handler can map each to a
-// status code.
-var (
-	errEditOtherUserForbidden = errors.New("only admin users can edit another user's information")
-	errLastAdmin              = errors.New("application requires at least one admin user")
-)
 
 // adminRequired is route-level middleware that confirms the authenticated
 // caller is an admin: 401 if there is no authenticated user, 403 if the
@@ -405,11 +404,6 @@ func validateProfileUpdate(callerID string, callerIsAdmin bool, req sdk.UpdatePr
 	}
 
 	return nil
-}
-
-// profilePath is bound from the :userID route param, when the route has one.
-type profilePath struct {
-	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
 }
 
 // UpdateProfile serves PUT /user/profile and PATCH /user/:userID. The target

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"fmt"
 
 	"avenue/backend/logger"
@@ -67,5 +68,21 @@ func Connect() error {
 	}
 
 	logger.Infof("connected to postgres at %s:%s/%s", host, port, dbname)
+	return nil
+}
+
+// requireRowsAffected turns an Exec result into sql.ErrNoRows when the
+// statement matched nothing, so callers can map it to a 404.
+func requireRowsAffected(res sql.Result, err error) error {
+	if err != nil {
+		return fmt.Errorf("unable to run statement: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("unable to check rows affected: %w", err)
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
 	return nil
 }

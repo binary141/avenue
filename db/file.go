@@ -13,6 +13,16 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
+// FileBlobRef is the minimal info needed to locate and reshard a file's blob
+// on disk. Used by blob-storage maintenance tasks (see cmd/reshard-blobs)
+// rather than normal request handling.
+type FileBlobRef struct {
+	UUID      string
+	CreatedBy int64
+	FileSize  int64
+	Checksum  string
+}
+
 // nextAvailableFileName returns name unchanged if no non-deleted sibling in
 // parentID has the same (name, extension), otherwise appends " (N)" using the
 // lowest N not already taken by a sibling — the same scheme desktop file
@@ -475,16 +485,6 @@ func UpdateFile(f sdk.File, userID string) error {
 		return sql.ErrNoRows
 	}
 	return nil
-}
-
-// FileBlobRef is the minimal info needed to locate and reshard a file's blob
-// on disk. Used by blob-storage maintenance tasks (see cmd/reshard-blobs)
-// rather than normal request handling.
-type FileBlobRef struct {
-	UUID      string
-	CreatedBy int64
-	FileSize  int64
-	Checksum  string
 }
 
 // ListAllFileBlobRefs returns every file row, including trashed ones whose

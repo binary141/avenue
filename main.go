@@ -11,6 +11,8 @@ import (
 	"avenue/backend/sweeper"
 )
 
+const listenAddr = ":8080"
+
 var frontendFS embed.FS
 
 func main() {
@@ -38,7 +40,7 @@ func main() {
 	server := handlers.SetupServer()
 
 	if err := shared.CheckBlobRootWritable(server.FS()); err != nil {
-		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv("UPLOAD_DIR", "./avenuectl/temp/"), err)
+		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR), err)
 		return
 	}
 
@@ -52,8 +54,7 @@ func main() {
 		server.ServeUI(frontendFS)
 	}
 
-	// Start the server
-	if err := server.Run(":8080"); err != nil {
+	if err := server.Run(listenAddr); err != nil {
 		logger.Errorf("server exited: %v", err)
 	}
 }

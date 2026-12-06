@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"strconv"
 
 	"avenue/backend/logger"
@@ -8,6 +9,15 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+// userColumns is the column list scanUser reads, including the password hash.
+const userColumns = `id, email, COALESCE(first_name,''), COALESCE(last_name,''), password, can_login, is_admin, quota, space_used, created_at`
+
+func scanUser(row *sql.Row) (sdk.User, error) {
+	var u sdk.User
+	err := row.Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
+	return u, err
+}
 
 func GetUserByIDStr(idStr string) (sdk.User, error) {
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -18,21 +28,17 @@ func GetUserByIDStr(idStr string) (sdk.User, error) {
 }
 
 func GetUserByID(id int64) (sdk.User, error) {
-	var u sdk.User
-	err := DB.QueryRow(`
-		SELECT id, email, COALESCE(first_name,''), COALESCE(last_name,''), password, can_login, is_admin, quota, space_used, created_at
+	return scanUser(DB.QueryRow(`
+		SELECT `+userColumns+`
 		FROM users WHERE id = $1 AND deleted_at IS NULL
-	`, id).Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
-	return u, err
+	`, id))
 }
 
 func GetUserByEmail(email string) (sdk.User, error) {
-	var u sdk.User
-	err := DB.QueryRow(`
-		SELECT id, email, COALESCE(first_name,''), COALESCE(last_name,''), password, can_login, is_admin, quota, space_used, created_at
+	return scanUser(DB.QueryRow(`
+		SELECT `+userColumns+`
 		FROM users WHERE email = $1 AND deleted_at IS NULL
-	`, email).Scan(&u.ID, &u.Email, &u.FirstName, &u.LastName, &u.Password, &u.CanLogin, &u.IsAdmin, &u.Quota, &u.SpaceUsed, &u.CreatedAt)
-	return u, err
+	`, email))
 }
 
 func GetUsers() ([]sdk.User, error) {

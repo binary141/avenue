@@ -4,6 +4,7 @@ package sweeper
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -62,9 +63,8 @@ func sweep(fs afero.Fs, retention time.Duration) {
 			continue
 		}
 		for _, f := range files {
-			removeBlob(fs, f)
-			if err := db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
-				logger.Errorf("trash sweeper: update usage for user %d: %v", f.CreatedBy, err)
+			if err := ReleasePurgedFile(fs, f); err != nil {
+				logger.Errorf("trash sweeper: %v", err)
 			}
 		}
 	}
@@ -80,15 +80,23 @@ func sweep(fs afero.Fs, retention time.Duration) {
 			logger.Errorf("trash sweeper: purge file %s: %v", f.UUID, err)
 			continue
 		}
-		removeBlob(fs, *purged)
-		if err := db.UpdateUsage(purged.CreatedBy, -purged.FileSize); err != nil {
-			logger.Errorf("trash sweeper: update usage for user %d: %v", purged.CreatedBy, err)
+		if err := ReleasePurgedFile(fs, *purged); err != nil {
+			logger.Errorf("trash sweeper: %v", err)
 		}
 	}
 }
 
-func removeBlob(fs afero.Fs, f sdk.File) {
+// ReleasePurgedFile frees the resources of a file whose db row has already
+// been purged: it removes the blob from disk and returns the file's size to
+// its owner's quota. A blob that can't be removed is only logged (the row is
+// gone, so there's nothing left to retry from); a usage update failure is
+// returned.
+func ReleasePurgedFile(fs afero.Fs, f sdk.File) error {
 	if err := fs.Remove(shared.BlobPath(f.UUID)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-		logger.Errorf("trash sweeper: remove blob %s: %v", f.UUID, err)
+		logger.Errorf("remove blob %s: %v", f.UUID, err)
 	}
+	if err := db.UpdateUsage(f.CreatedBy, -f.FileSize); err != nil {
+		return fmt.Errorf("update usage for user %d: %w", f.CreatedBy, err)
+	}
+	return nil
 }

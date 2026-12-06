@@ -22,6 +22,9 @@ import (
 	"github.com/spf13/afero"
 )
 
+// blobFileMode is the permission for upload blobs opened for chunk writes.
+const blobFileMode = 0o644
+
 type initUploadRequest struct {
 	Name   string `json:"name" binding:"required"`
 	Size   int64  `json:"size" binding:"required"`
@@ -36,11 +39,12 @@ type initUploadResponse struct {
 
 // parseContentRange parses a "bytes start-end/total" Content-Range header
 // value, as sent by the chunked upload client for each chunk it PUTs.
-func parseContentRange(header string) (start, end, total int64, err error) {
+func parseContentRange(header string) (int64, int64, int64, error) {
 	const prefix = "bytes "
 	if !strings.HasPrefix(header, prefix) {
 		return 0, 0, 0, fmt.Errorf("missing %q prefix", prefix)
 	}
+	var start, end, total int64
 	n, err := fmt.Sscanf(header[len(prefix):], "%d-%d/%d", &start, &end, &total)
 	if err != nil || n != 3 {
 		return 0, 0, 0, fmt.Errorf("malformed Content-Range %q", header)
@@ -165,14 +169,9 @@ func (s *Server) UploadStatus(c *gin.Context) {
 // doesn't exist (already completed, expired and swept, or belongs to someone
 // else).
 func (s *Server) loadUploadSession(c *gin.Context) (int64, *db.UploadSession, bool) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	userIDInt, err := requestUserIDInt(c)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not get user id", err)
-		return 0, nil, false
-	}
-	userIDInt, err := strconv.ParseInt(userID, 10, 64)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
 		return 0, nil, false
 	}
 
@@ -248,7 +247,7 @@ func (s *Server) UploadChunk(c *gin.Context) {
 
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, chunkLen)
 
-	dst, err := s.fs.OpenFile(shared.BlobPath(session.ID), os.O_WRONLY, 0o644)
+	dst, err := s.fs.OpenFile(shared.BlobPath(session.ID), os.O_WRONLY, blobFileMode)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not open upload destination", err)
 		return
@@ -328,7 +327,7 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 		return
 	}
 
-	sniff := make([]byte, 512)
+	sniff := make([]byte, shared.CONTENTSNIFFLEN)
 	n, err := io.ReadAtLeast(src, sniff, 1)
 	if err != nil && err != io.ErrUnexpectedEOF {
 		respond(c, http.StatusInternalServerError, "could not read uploaded blob", err)

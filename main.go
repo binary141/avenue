@@ -2,6 +2,8 @@ package main
 
 import (
 	"embed"
+	"fmt"
+	"os"
 
 	"avenue/backend/db"
 	"avenue/backend/email"
@@ -16,14 +18,21 @@ const listenAddr = ":8080"
 var frontendFS embed.FS
 
 func main() {
+	if err := run(); err != nil {
+		logger.Errorf("fatal: %v", err)
+		os.Exit(1)
+	}
+}
+
+// run starts the server and returns the error that stopped it, so main can
+// exit non-zero (letting supervisors and orchestrators see the failure).
+func run() error {
 	if err := db.Connect(); err != nil {
-		logger.Errorf("db connect: %v", err)
-		return
+		return fmt.Errorf("db connect: %w", err)
 	}
 
 	if err := db.RunMigrations(); err != nil {
-		logger.Errorf("db migrations: %v", err)
-		return
+		return fmt.Errorf("db migrations: %w", err)
 	}
 
 	if err := db.UpsertRootUser(); err != nil {
@@ -40,8 +49,7 @@ func main() {
 	server := handlers.SetupServer()
 
 	if err := shared.CheckBlobRootWritable(server.FS()); err != nil {
-		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR), err)
-		return
+		return fmt.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %w", shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR), err)
 	}
 
 	sweeper.Start(server.FS())
@@ -51,10 +59,13 @@ func main() {
 	server.SetupRoutes()
 
 	if shared.GetEnv("APP_ENV", "production") == "production" {
-		server.ServeUI(frontendFS)
+		if err := server.ServeUI(frontendFS); err != nil {
+			return fmt.Errorf("serve ui: %w", err)
+		}
 	}
 
 	if err := server.Run(listenAddr); err != nil {
-		logger.Errorf("server exited: %v", err)
+		return fmt.Errorf("server exited: %w", err)
 	}
+	return nil
 }

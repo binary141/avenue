@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"avenue/backend/sdk"
+	"avenue/backend/shared"
 )
 
 var (
@@ -91,7 +92,7 @@ func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection,
 	includeFolders := itemType == "" || itemType == sdk.FolderItemTypeFolder
 	includeFiles := itemType == "" || itemType == sdk.FolderItemTypeFile
 
-	if parentID == "" || parentID == rootFolderID {
+	if parentID == "" || parentID == shared.ROOTFOLDERID {
 		folderQuery := `
 			SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
 			       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
@@ -261,6 +262,11 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 	newName := c.Param("folderName")
 	if newName == "" {
 		respond(c, http.StatusBadRequest, "", errors.New("folder name can't be empty"))
+		return
+	}
+	// Same rule CreateFolderRequest enforces with binding tags.
+	if strings.Contains(newName, "/") || newName == "." || newName == ".." {
+		respond(c, http.StatusBadRequest, "", errors.New("folder name can't contain '/' or be '.' or '..'"))
 		return
 	}
 

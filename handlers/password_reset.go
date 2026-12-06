@@ -59,6 +59,10 @@ func resetPasswordURL(baseURL, token string) string {
 	return baseURL + "/reset-password?token=" + token
 }
 
+// ForgotPassword always answers 204 once the request is well formed, whether
+// or not the email is registered, and does the lookup, token and email work in
+// the background so neither the status nor the timing reveals which accounts
+// exist.
 func (s *Server) ForgotPassword(c *gin.Context) {
 	var req sdk.ForgotPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -66,39 +70,38 @@ func (s *Server) ForgotPassword(c *gin.Context) {
 		return
 	}
 
-	// Rate limit before touching the DB so the check can't be used to
-	// distinguish registered from unregistered emails by timing/behavior.
-	// Still returns 204 on limit so the response looks identical either way.
-	if !forgotPasswordIPLimiter.allow(c.ClientIP()) || !forgotPasswordEmailLimiter.allow(normalizeEmailKey(req.Email)) {
-		c.Status(http.StatusNoContent)
-		return
+	if forgotPasswordIPLimiter.allow(c.ClientIP()) && forgotPasswordEmailLimiter.allow(normalizeEmailKey(req.Email)) {
+		goSafe("forgot password", func() { sendForgotPasswordEmail(req.Email) })
 	}
 
-	user, err := db.GetUserByEmail(req.Email)
+	c.Status(http.StatusNoContent)
+}
+
+// sendForgotPasswordEmail emails userEmail a reset link if it belongs to an
+// account that can sign in. It runs in the background, so failures are only
+// logged.
+func sendForgotPasswordEmail(userEmail string) {
+	user, err := db.GetUserByEmail(userEmail)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			logger.Errorf("forgot password lookup: %v", err)
 		}
-		// Return success regardless so we don't leak which emails are registered.
-		c.Status(http.StatusNoContent)
 		return
 	}
 
 	if !user.CanLogin {
-		c.Status(http.StatusNoContent)
-		return
-	}
-
-	token, err := db.CreatePasswordResetToken(user.ID)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", errors.New("could not create reset token"))
 		return
 	}
 
 	baseURL, err := publicBaseURL()
 	if err != nil {
 		logger.Errorf("email(forgot password): %v", err)
-		c.Status(http.StatusNoContent)
+		return
+	}
+
+	token, err := db.CreatePasswordResetToken(user.ID)
+	if err != nil {
+		logger.Errorf("email(forgot password): create reset token for user %d: %v", user.ID, err)
 		return
 	}
 	resetURL := resetPasswordURL(baseURL, token)
@@ -108,13 +111,9 @@ func (s *Server) ForgotPassword(c *gin.Context) {
 		Subject: "Reset your Avenue password",
 		HTML:    forgotPasswordHTML(resetURL),
 		Text:    "You requested a password reset for your Avenue account.\n\nClick the link below to set a new password:\n\n" + resetURL + "\n\nThis link expires in 1 hour. If you did not request this, you can safely ignore this email.",
-	}); err != nil {
-		if !errors.Is(err, email.ErrNotConfigured) {
-			logger.Errorf("email(forgot password): %v", err)
-		}
+	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
+		logger.Errorf("email(forgot password): %v", err)
 	}
-
-	c.Status(http.StatusNoContent)
 }
 
 func (s *Server) ResetPassword(c *gin.Context) {
@@ -124,26 +123,20 @@ func (s *Server) ResetPassword(c *gin.Context) {
 		return
 	}
 
-	userID, err := db.ConsumePasswordResetToken(req.Token)
-	if err != nil {
-		respond(c, http.StatusBadRequest, "", errors.New("invalid or expired reset token"))
-		return
-	}
-
-	user, err := db.GetUserByID(userID)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", errors.New("user not found"))
-		return
-	}
-
 	hashed, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("hash password: %w", err))
 		return
 	}
 
-	if err := db.UpdatePassword(userID, string(hashed)); err != nil {
-		respond(c, http.StatusInternalServerError, "", fmt.Errorf("update password: %w", err))
+	// The token is only consumed if the password update succeeds too.
+	userID, err := db.ResetPasswordWithToken(req.Token, string(hashed))
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusBadRequest, "", errors.New("invalid or expired reset token"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("reset password: %w", err))
 		return
 	}
 
@@ -151,11 +144,18 @@ func (s *Server) ResetPassword(c *gin.Context) {
 		logger.Errorf("revoke sessions after password reset: %v", err)
 	}
 
+	user, err := db.GetUserByID(userID)
+	if err != nil {
+		logger.Errorf("email(reset password confirmation): get user %d: %v", userID, err)
+		c.Status(http.StatusNoContent)
+		return
+	}
+
 	if err := email.Send(email.Message{
 		To:      user.Email,
 		Subject: "Your password was changed",
 		Text:    "Your Avenue account password was just changed via a password reset. If you did not make this change, please contact your administrator immediately.",
-	}); err != nil {
+	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
 		logger.Errorf("email(reset password confirmation): %v", err)
 	}
 
@@ -163,7 +163,12 @@ func (s *Server) ResetPassword(c *gin.Context) {
 }
 
 func (s *Server) AdminSendPasswordReset(c *gin.Context) {
-	caller := c.MustGet(adminCallerKey).(sdk.User)
+	caller, ok := c.Get(adminCallerKey)
+	callerUser, isUser := caller.(sdk.User)
+	if !ok || !isUser {
+		respond(c, http.StatusInternalServerError, "", errors.New("admin caller missing from context"))
+		return
+	}
 
 	targetID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
 	if err != nil {
@@ -177,15 +182,17 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 		return
 	}
 
-	token, err := db.CreatePasswordResetToken(target.ID)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", fmt.Errorf("create reset token: %w", err))
-		return
-	}
-
+	// Resolved before the token is created so a missing base URL doesn't
+	// leave an unusable live token behind.
 	baseURL, err := publicBaseURL()
 	if err != nil {
 		respond(c, http.StatusServiceUnavailable, "", fmt.Errorf("build reset link: %w", err))
+		return
+	}
+
+	token, err := db.CreatePasswordResetToken(target.ID)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("create reset token: %w", err))
 		return
 	}
 	resetURL := resetPasswordURL(baseURL, token)
@@ -204,6 +211,6 @@ func (s *Server) AdminSendPasswordReset(c *gin.Context) {
 		return
 	}
 
-	logger.Infof("admin password reset email sent: target=%d by=%d", target.ID, caller.ID)
+	logger.Infof("admin password reset email sent: target=%d by=%d", target.ID, callerUser.ID)
 	c.Status(http.StatusNoContent)
 }

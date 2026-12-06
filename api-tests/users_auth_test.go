@@ -447,7 +447,7 @@ func TestUpdateProfile(t *testing.T) {
 
 	t.Run("non-admin cannot edit another user", func(t *testing.T) {
 		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: other.UserID, FirstName: ptr("Mallory")})
-		wantStatus(t, "UpdateProfile(other user)", err, http.StatusBadRequest)
+		wantStatus(t, "UpdateProfile(other user)", err, http.StatusForbidden)
 
 		profile, err := client.GetProfile(otherH)
 		if err != nil {

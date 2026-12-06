@@ -3,6 +3,8 @@ package db
 import (
 	"database/sql"
 	"errors"
+
+	"avenue/backend/sdk"
 )
 
 // Access levels, as returned by the folder_access/file_access SQL functions
@@ -20,9 +22,9 @@ func AccessRole(level int) string {
 	case AccessOwner:
 		return "owner"
 	case AccessEditor:
-		return "editor"
+		return sdk.UserShareRoleEditor
 	case AccessViewer:
-		return "viewer"
+		return sdk.UserShareRoleViewer
 	default:
 		return ""
 	}

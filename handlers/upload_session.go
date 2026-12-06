@@ -128,6 +128,9 @@ func (s *Server) InitUpload(c *gin.Context) {
 	}
 
 	if err := shared.EnsureBlobDir(s.fs, session.ID); err != nil {
+		if delErr := db.DeleteUploadSession(session.ID, userIDInt); delErr != nil {
+			logger.Errorf("init upload: delete session %s after blob dir failure: %v", session.ID, delErr)
+		}
 		respond(c, http.StatusInternalServerError, "could not ensure dir exists", err)
 		return
 	}
@@ -135,7 +138,9 @@ func (s *Server) InitUpload(c *gin.Context) {
 	// resent out of order after a retry) can be written with WriteAt.
 	dst, err := s.fs.Create(shared.BlobPath(session.ID))
 	if err != nil {
-		_ = db.DeleteUploadSession(session.ID, userIDInt)
+		if delErr := db.DeleteUploadSession(session.ID, userIDInt); delErr != nil {
+			logger.Errorf("init upload: delete session %s after blob create failure: %v", session.ID, delErr)
+		}
 		respond(c, http.StatusInternalServerError, "could not create file", err)
 		return
 	}
@@ -243,28 +248,76 @@ func (s *Server) UploadChunk(c *gin.Context) {
 		return
 	}
 
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, chunkLen)
-
-	dst, err := s.fs.OpenFile(shared.BlobPath(session.ID), os.O_WRONLY, blobFileMode)
+	// Nothing may touch the blob until the chunk is known to be acceptable:
+	// an overlapping or corrupt chunk written in place would silently corrupt
+	// ranges that were already recorded as good.
+	state, err := db.CheckUploadChunk(session.ID, userIDInt, start, end+1)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not open upload destination", err)
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "upload session not found", nil)
+			return
+		}
+		if errors.Is(err, db.ErrOverlappingChunk) {
+			respond(c, http.StatusBadRequest, "chunk overlaps a different previously received range", nil)
+			return
+		}
+		respond(c, http.StatusInternalServerError, "could not check chunk progress", err)
 		return
 	}
+	if state == db.UploadChunkDuplicate {
+		// An exact retry: the recorded bytes stay as they are.
+		c.JSON(http.StatusOK, initUploadResponse{UploadID: session.ID, BytesReceived: session.BytesReceived})
+		return
+	}
+
+	// Spool the chunk (at most chunkLen, which is within the upload's total
+	// size) to a temp file next to the blob so its checksum can be verified
+	// before any byte lands in the blob.
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, chunkLen)
+	spool, err := afero.TempFile(s.fs, filepath.Dir(shared.BlobPath(session.ID)), ".chunk-*")
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not spool chunk", err)
+		return
+	}
+	spoolName := spool.Name()
+	defer func() {
+		_ = spool.Close()
+		if err := s.fs.Remove(spoolName); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
+			logger.Warnf("remove chunk spool file %s: %v", spoolName, err)
+		}
+	}()
+
 	hasher := sha256.New()
-	if written, err := io.Copy(io.NewOffsetWriter(dst, start), io.TeeReader(body, hasher)); err != nil || written != chunkLen {
-		_ = dst.Close()
+	if written, err := io.Copy(spool, io.TeeReader(body, hasher)); err != nil || written != chunkLen {
 		if err == nil {
 			err = io.ErrUnexpectedEOF
 		}
 		respond(c, http.StatusBadRequest, "could not read chunk body", err)
 		return
 	}
-	if err := dst.Close(); err != nil {
-		logger.Errorf("close upload chunk dest: %v", err)
-	}
-
 	if gotChecksum := hex.EncodeToString(hasher.Sum(nil)); gotChecksum != wantChecksum {
 		respond(c, http.StatusBadRequest, "chunk checksum mismatch", nil)
+		return
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		respond(c, http.StatusInternalServerError, "could not rewind spooled chunk", err)
+		return
+	}
+
+	dst, err := s.fs.OpenFile(shared.BlobPath(session.ID), os.O_WRONLY, blobFileMode)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not open upload destination", err)
+		return
+	}
+	if _, err := io.Copy(io.NewOffsetWriter(dst, start), spool); err != nil {
+		_ = dst.Close()
+		respond(c, http.StatusInternalServerError, "could not write chunk", err)
+		return
+	}
+	// A failed close can mean the bytes never reached disk, so the chunk must
+	// not be recorded as received.
+	if err := dst.Close(); err != nil {
+		respond(c, http.StatusInternalServerError, "could not finish writing chunk", err)
 		return
 	}
 
@@ -349,23 +402,34 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 		FileSize:  session.TotalSize,
 		Parent:    session.Parent,
 		CreatedBy: ownerID,
+		Checksum:  checksum,
 	}
-	if _, err := db.CreateFile(fileRecord); err != nil {
+	// One transaction creates the file (de-duplicating its name), applies its
+	// size to the owner's usage and deletes the session, after re-checking
+	// the quota: usage may have grown since InitUpload approved this size.
+	err = db.CompleteUploadSession(session.ID, userIDInt, fileRecord)
+	if errors.Is(err, db.ErrQuotaExceeded) {
+		// The upload can never succeed now, so drop the blob and session.
+		if rmErr := s.fs.Remove(blobPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
+			logger.Errorf("complete upload: remove blob %s after quota failure: %v", session.ID, rmErr)
+		}
+		if delErr := db.DeleteUploadSession(session.ID, userIDInt); delErr != nil {
+			logger.Errorf("complete upload: delete session %s after quota failure: %v", session.ID, delErr)
+		}
+		respond(c, http.StatusUnprocessableEntity, "", errors.New("max quota reached. Please delete files to be able to upload files"))
+		return
+	}
+	if errors.Is(err, db.ErrUploadIncomplete) {
+		respond(c, http.StatusConflict, "upload is not complete", nil)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "upload session not found", nil)
+		return
+	}
+	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not create file record", err)
 		return
-	}
-	// CreateFile may have deduplicated the name against existing siblings;
-	// it also doesn't take a checksum, so set the final name + checksum here.
-	fileRecord.Checksum = checksum
-	if err := db.UpdateFile(*fileRecord, userID); err != nil {
-		respond(c, http.StatusInternalServerError, "could not finalize file record", err)
-		return
-	}
-
-	// CreateFile already applied session.TotalSize to the user's usage.
-
-	if err := db.DeleteUploadSession(session.ID, userIDInt); err != nil {
-		logger.Errorf("delete completed upload session %s: %v", session.ID, err)
 	}
 
 	c.JSON(http.StatusCreated, fileRecord)

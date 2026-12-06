@@ -7,15 +7,17 @@ import (
 	"time"
 
 	"avenue/backend/sdk"
+	"avenue/backend/shared"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // nextAvailableFileName returns name unchanged if no non-deleted sibling in
 // parentID has the same (name, extension), otherwise appends " (N)" using the
 // lowest N not already taken by a sibling — the same scheme desktop file
 // managers use for duplicate uploads.
-func nextAvailableFileName(parentID, name, extension string) (string, error) {
+func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (string, error) {
 	query := `
 		SELECT name FROM files
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $2) AND extension=$1 AND deleted_at IS NULL
@@ -27,7 +29,7 @@ func nextAvailableFileName(parentID, name, extension string) (string, error) {
 	`
 		args = []any{extension}
 	}
-	rows, err := DB.Query(query, args...)
+	rows, err := q.Query(query, args...)
 	if err != nil {
 		return "", err
 	}
@@ -66,35 +68,54 @@ func nextAvailableFileName(parentID, name, extension string) (string, error) {
 	}
 }
 
+// CreateFile inserts file (de-duplicating its name against its siblings) and
+// adds its size to the creator's usage, in one transaction. A non-empty
+// file.Checksum is stored with the row.
 func CreateFile(file *sdk.File) (string, error) {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := createFileTx(tx, file); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return file.UUID, nil
+}
+
+func createFileTx(tx *sqlx.Tx, file *sdk.File) error {
 	if file.UUID == "" {
 		file.UUID = uuid.NewString()
 	}
 
-	name, err := nextAvailableFileName(file.Parent, file.Name, file.Extension)
+	name, err := nextAvailableFileName(tx, file.Parent, file.Name, file.Extension)
 	if err != nil {
-		return "", err
+		return err
 	}
 	file.Name = name
 
-	err = DB.QueryRow(`
-		INSERT INTO files (uuid, name, extension, mime_type, file_size, parent_id, created_by, created_at)
+	err = tx.QueryRow(`
+		INSERT INTO files (uuid, name, extension, mime_type, file_size, parent_id, created_by, created_at, checksum)
 		VALUES ($1, $2, $3, $4, $5,
 			CASE WHEN $6 = '' THEN NULL
 			     ELSE (SELECT id FROM folders WHERE uuid = $6)
 			END,
-			$7, now())
+			$7, now(), NULLIF($8, ''))
 		RETURNING id
-	`, file.UUID, file.Name, file.Extension, file.MimeType, file.FileSize, file.Parent, file.CreatedBy).Scan(&file.ID)
+	`, file.UUID, file.Name, file.Extension, file.MimeType, file.FileSize, file.Parent, file.CreatedBy, file.Checksum).Scan(&file.ID)
 	if err != nil {
-		return "", err
+		return err
 	}
 
-	if err := UpdateUsage(file.CreatedBy, file.FileSize); err != nil {
-		return "", err
-	}
-
-	return file.UUID, nil
+	_, err = tx.Exec(
+		`UPDATE users SET space_used = GREATEST(0, space_used + $2), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`,
+		file.CreatedBy, file.FileSize,
+	)
+	return err
 }
 
 func GetFileByID(id, creatorID string) (*sdk.File, error) {
@@ -325,7 +346,7 @@ func ListChildFilePublic(parentID string) ([]sdk.File, error) {
 	rows, err := DB.Query(`
 		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
 		FROM files
-		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1) AND deleted_at IS NULL
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND deleted_at IS NULL) AND deleted_at IS NULL
 	`, parentID)
 	if err != nil {
 		return nil, err
@@ -351,7 +372,7 @@ func ListChildFilePublic(parentID string) ([]sdk.File, error) {
 func CountChildFiles(parentID, userID string) (int, error) {
 	var count int
 
-	if parentID == "" {
+	if parentID == "" || parentID == shared.ROOTFOLDERID {
 		err := DB.QueryRow(`
 			SELECT COUNT(*) FROM files WHERE parent_id IS NULL AND created_by=$1::BIGINT AND deleted_at IS NULL
 		`, userID).Scan(&count)

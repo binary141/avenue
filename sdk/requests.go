@@ -48,8 +48,10 @@ type ResetPasswordRequest struct {
 	NewPassword string `json:"newPassword" binding:"required,min=8,max=128"`
 }
 
+// CreateFolderRequest names a new folder. Folder names become zip entry names
+// and path components, so "/" and the dot names are rejected.
 type CreateFolderRequest struct {
-	Name   string `json:"name" binding:"required"`
+	Name   string `json:"name" binding:"required,excludes=/,ne=.,ne=.."`
 	Parent string `json:"parent"`
 }
 
@@ -76,16 +78,22 @@ type BulkMoveRequest struct {
 // DownloadFilesZipRequest selects what to bundle into a zip download. Either
 // FileIDs or a single-entry FolderIDs may be set, but not both — a folder
 // download walks its whole subtree and can't be combined with other items.
+//
+// The max in each binding tag is MaxZipDownloadIDs; struct tags can't
+// reference constants, so keep them in sync.
 type DownloadFilesZipRequest struct {
-	FileIDs   []string `form:"ids"`
-	FolderIDs []string `form:"folderIds"`
+	FileIDs   []string `form:"ids" binding:"max=500,dive,uuid"`
+	FolderIDs []string `form:"folderIds" binding:"max=500,dive,uuid"`
 }
+
+// MaxZipDownloadIDs caps how many files or folders one zip download may name.
+const MaxZipDownloadIDs = 500
 
 type CreateShareLinkRequest struct {
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	RequireLogin bool       `json:"require_login"`
 	AllowUpload  bool       `json:"allow_upload"`
-	MaxFileSize  int64      `json:"max_file_size"`
+	MaxFileSize  int64      `json:"max_file_size" binding:"min=0"`
 }
 
 // CreateUserShareRequest shares a file or folder with another user, found by
@@ -93,11 +101,11 @@ type CreateShareLinkRequest struct {
 // create, rename, and trash or move things inside a shared folder). Sharing
 // again with someone who already has access just changes their role.
 type CreateUserShareRequest struct {
-	Email string `json:"email"`
-	Role  string `json:"role"`
+	Email string `json:"email" binding:"required"`
+	Role  string `json:"role" binding:"required,oneof=viewer editor"`
 }
 
 // UpdateUserShareRequest changes the role of an existing user share.
 type UpdateUserShareRequest struct {
-	Role string `json:"role"`
+	Role string `json:"role" binding:"required,oneof=viewer editor"`
 }

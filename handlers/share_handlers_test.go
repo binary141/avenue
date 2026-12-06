@@ -37,35 +37,6 @@ func doShareRequest(r *gin.Engine, method, target, body string) *httptest.Respon
 	return w
 }
 
-func TestValidUserShareRole(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		role string
-		want bool
-	}{
-		{"viewer", true},
-		{"editor", true},
-		{"", false},
-		{"owner", false},
-		{"admin", false},
-		{"Viewer", false},
-		{"EDITOR", false},
-		{" viewer", false},
-		{"viewer ", false},
-		{"viewer,editor", false},
-	}
-
-	for _, tt := range tests {
-		t.Run("role="+tt.role, func(t *testing.T) {
-			t.Parallel()
-			if got := validUserShareRole(tt.role); got != tt.want {
-				t.Errorf("validUserShareRole(%q) = %v, want %v", tt.role, got, tt.want)
-			}
-		})
-	}
-}
-
 // Not parallel: t.Setenv cannot be used in parallel tests.
 func TestEffectiveMaxFileSize(t *testing.T) {
 	tests := []struct {

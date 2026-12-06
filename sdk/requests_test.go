@@ -9,6 +9,14 @@ import (
 
 // The handlers bind these structs with gin, so the `binding` tags are the
 // server's validation contract. These tests run the same validator gin uses.
+func repeatUUID(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = "11111111-1111-4111-8111-111111111111"
+	}
+	return ids
+}
+
 func TestRequestBindingTags(t *testing.T) {
 	t.Parallel()
 
@@ -58,6 +66,30 @@ func TestRequestBindingTags(t *testing.T) {
 
 		{name: "create folder ok", req: &CreateFolderRequest{Name: "docs"}},
 		{name: "create folder missing name", req: &CreateFolderRequest{Parent: "p"}, wantErr: true},
+		{name: "create folder with a slash", req: &CreateFolderRequest{Name: "a/b"}, wantErr: true},
+		{name: "create folder named ..", req: &CreateFolderRequest{Name: ".."}, wantErr: true},
+		{name: "create folder named .", req: &CreateFolderRequest{Name: "."}, wantErr: true},
+		{name: "create folder with dots inside", req: &CreateFolderRequest{Name: "a..b"}},
+
+		{name: "share link ok", req: &CreateShareLinkRequest{MaxFileSize: 10}},
+		{name: "share link negative max file size", req: &CreateShareLinkRequest{MaxFileSize: -1}, wantErr: true},
+
+		{name: "user share viewer", req: &CreateUserShareRequest{Email: "a@b.c", Role: UserShareRoleViewer}},
+		{name: "user share editor", req: &CreateUserShareRequest{Email: "a@b.c", Role: UserShareRoleEditor}},
+		{name: "user share owner role", req: &CreateUserShareRequest{Email: "a@b.c", Role: "owner"}, wantErr: true},
+		{name: "user share wrong case role", req: &CreateUserShareRequest{Email: "a@b.c", Role: "Viewer"}, wantErr: true},
+		{name: "user share missing role", req: &CreateUserShareRequest{Email: "a@b.c"}, wantErr: true},
+		{name: "user share missing email", req: &CreateUserShareRequest{Role: UserShareRoleViewer}, wantErr: true},
+		{name: "update user share editor", req: &UpdateUserShareRequest{Role: UserShareRoleEditor}},
+		{name: "update user share bad role", req: &UpdateUserShareRequest{Role: "viewer,editor"}, wantErr: true},
+		{name: "update user share missing role", req: &UpdateUserShareRequest{}, wantErr: true},
+
+		{name: "zip request ok", req: &DownloadFilesZipRequest{FileIDs: []string{"11111111-1111-4111-8111-111111111111"}}},
+		{name: "zip request empty", req: &DownloadFilesZipRequest{}},
+		{name: "zip request non uuid file id", req: &DownloadFilesZipRequest{FileIDs: []string{"nope"}}, wantErr: true},
+		{name: "zip request non uuid folder id", req: &DownloadFilesZipRequest{FolderIDs: []string{"nope"}}, wantErr: true},
+		{name: "zip request at the id limit", req: &DownloadFilesZipRequest{FileIDs: repeatUUID(MaxZipDownloadIDs)}},
+		{name: "zip request over the id limit", req: &DownloadFilesZipRequest{FileIDs: repeatUUID(MaxZipDownloadIDs + 1)}, wantErr: true},
 	}
 
 	for _, tt := range tests {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"time"
 
+	"avenue/backend/logger"
 	"avenue/backend/sdk"
 )
 
@@ -35,8 +36,12 @@ func CreateShareFolderLink(folderUUID, createdBy string, expiresAt *time.Time, r
 	return link, nil
 }
 
+// touchShareFolderLink records access time. A failure here must not fail the
+// request being served, so it is only logged.
 func touchShareFolderLink(token string) {
-	_, _ = DB.Exec(`UPDATE share_folder_links SET last_accessed = now() WHERE token = $1`, token)
+	if _, err := DB.Exec(`UPDATE share_folder_links SET last_accessed = now() WHERE token = $1`, token); err != nil {
+		logger.Errorf("unable to update last_accessed on share folder link: %v", err)
+	}
 }
 
 func GetShareFolderLink(token string) (sdk.ShareFolderLink, error) {
@@ -46,7 +51,7 @@ func GetShareFolderLink(token string) (sdk.ShareFolderLink, error) {
 		SELECT sl.id, sl.token, sl.folder_id, fo.uuid, fo.name,
 		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed
 		FROM share_folder_links sl
-		JOIN folders fo ON fo.id = sl.folder_id
+		JOIN folders fo ON fo.id = sl.folder_id AND fo.deleted_at IS NULL
 		WHERE sl.token = $1
 		  AND COALESCE(sl.expires_at, 'infinity') > now()
 	`, token).Scan(
@@ -150,9 +155,11 @@ func ListExpiredShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, err
 	return links, rows.Err()
 }
 
+// DeleteShareFolderLink revokes a link createdBy made. Returns sql.ErrNoRows
+// if there is no such link.
 func DeleteShareFolderLink(token, createdBy string) error {
-	_, err := DB.Exec(`DELETE FROM share_folder_links WHERE token = $1 AND created_by = $2::BIGINT`, token, createdBy)
-	return err
+	res, err := DB.Exec(`DELETE FROM share_folder_links WHERE token = $1 AND created_by = $2::BIGINT`, token, createdBy)
+	return requireRowsAffected(res, err)
 }
 
 // IsFolderInSubtree returns true if the folder identified by candidateUUID is
@@ -161,13 +168,14 @@ func IsFolderInSubtree(rootFolderID int64, candidateUUID string) (bool, error) {
 	var exists bool
 	err := DB.QueryRow(`
 		WITH RECURSIVE subtree AS (
-			SELECT id FROM folders WHERE id = $1
+			SELECT id FROM folders WHERE id = $1 AND deleted_at IS NULL
 			UNION ALL
 			SELECT f.id FROM folders f
 			INNER JOIN subtree s ON f.parent_id = s.id
+			WHERE f.deleted_at IS NULL
 		)
 		SELECT EXISTS(
-			SELECT 1 FROM subtree WHERE id = (SELECT id FROM folders WHERE uuid = $2)
+			SELECT 1 FROM subtree WHERE id = (SELECT id FROM folders WHERE uuid = $2 AND deleted_at IS NULL)
 		)
 	`, rootFolderID, candidateUUID).Scan(&exists)
 	return exists, err
@@ -179,13 +187,14 @@ func IsFileInSubtree(rootFolderID int64, fileUUID string) (bool, error) {
 	var exists bool
 	err := DB.QueryRow(`
 		WITH RECURSIVE subtree AS (
-			SELECT id FROM folders WHERE id = $1
+			SELECT id FROM folders WHERE id = $1 AND deleted_at IS NULL
 			UNION ALL
 			SELECT f.id FROM folders f
 			INNER JOIN subtree s ON f.parent_id = s.id
+			WHERE f.deleted_at IS NULL
 		)
 		SELECT EXISTS(
-			SELECT 1 FROM files WHERE uuid = $2
+			SELECT 1 FROM files WHERE uuid = $2 AND deleted_at IS NULL
 			  AND parent_id IN (SELECT id FROM subtree)
 		)
 	`, rootFolderID, fileUUID).Scan(&exists)

@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"avenue/backend/sdk"
+	"avenue/backend/shared"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
-
-const rootFolderID = "c32af1cc-aba9-4878-a305-5006dc7a5b76"
 
 func CreateFolder(f *sdk.Folder) (string, error) {
 	if f.UUID == "" {
@@ -61,8 +61,8 @@ func UpdateFolder(f sdk.Folder, userID string) error {
 
 // folderSubtreeIDs returns the id of rootID plus the ids of every folder
 // nested under it, at any depth.
-func folderSubtreeIDs(rootID int64) ([]int64, error) {
-	rows, err := DB.Query(`
+func folderSubtreeIDs(q sqlx.Queryer, rootID int64) ([]int64, error) {
+	rows, err := q.Query(`
 		WITH RECURSIVE subtree AS (
 			SELECT id FROM folders WHERE id = $1
 			UNION ALL
@@ -140,8 +140,14 @@ func ListFolderFilesForZip(folderID, userID string) ([]ZipFileEntry, error) {
 // folder it lives in (see folder_can_restructure), and revokes any share links pointing into
 // that subtree.
 func TrashFolder(folderID, userID string) error {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var rootID int64
-	err := DB.QueryRow(
+	err = tx.QueryRow(
 		`SELECT id FROM folders WHERE uuid=$1 AND folder_can_restructure(id, $2::BIGINT) AND deleted_at IS NULL`,
 		folderID, userID,
 	).Scan(&rootID)
@@ -149,16 +155,10 @@ func TrashFolder(folderID, userID string) error {
 		return err
 	}
 
-	ids, err := folderSubtreeIDs(rootID)
+	ids, err := folderSubtreeIDs(tx, rootID)
 	if err != nil {
 		return err
 	}
-
-	tx, err := DB.Beginx()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`UPDATE folders SET deleted_at = now() WHERE id = ANY($1) AND deleted_at IS NULL`, pq.Array(ids)); err != nil {
 		return err
@@ -234,13 +234,17 @@ func BulkTrash(fileIDs, folderIDs []string, userID string) error {
 	}
 
 	if len(fileIDs) > 0 {
-		if _, err := tx.Exec(`
+		// Only links for files that were actually trashed are removed, so
+		// ids the caller can't restructure keep their share links.
+		var trashedIDs []int64
+		if err := tx.Select(&trashedIDs, `
 			UPDATE files SET deleted_at = now() WHERE uuid = ANY($1::text[]) AND deleted_at IS NULL
 			  AND file_can_restructure(id, $2::BIGINT)
+			RETURNING id
 		`, pq.Array(fileIDs), userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM share_links WHERE file_id IN (SELECT id FROM files WHERE uuid = ANY($1::text[]))`, pq.Array(fileIDs)); err != nil {
+		if _, err := tx.Exec(`DELETE FROM share_links WHERE file_id = ANY($1)`, pq.Array(trashedIDs)); err != nil {
 			return err
 		}
 	}
@@ -414,8 +418,14 @@ func BulkMove(fileIDs, folderIDs []string, parent, userID string) error {
 // before folderID itself was trashed, restoring folderID will also restore
 // it — a folder restore brings back everything currently inside it.
 func RestoreFolder(folderID, ownerID string) error {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var rootID int64
-	err := DB.QueryRow(
+	err = tx.QueryRow(
 		`SELECT id FROM folders WHERE uuid=$1 AND owner_id=$2::BIGINT AND deleted_at IS NOT NULL`,
 		folderID, ownerID,
 	).Scan(&rootID)
@@ -423,16 +433,10 @@ func RestoreFolder(folderID, ownerID string) error {
 		return err
 	}
 
-	ids, err := folderSubtreeIDs(rootID)
+	ids, err := folderSubtreeIDs(tx, rootID)
 	if err != nil {
 		return err
 	}
-
-	tx, err := DB.Beginx()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`UPDATE folders SET deleted_at = NULL WHERE id = ANY($1)`, pq.Array(ids)); err != nil {
 		return err
@@ -449,8 +453,14 @@ func RestoreFolder(folderID, ownerID string) error {
 // deleted so the caller can remove their blobs from the filesystem and
 // reconcile quota usage.
 func PurgeFolder(folderID, ownerID string) ([]sdk.File, error) {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var rootID int64
-	err := DB.QueryRow(
+	err = tx.QueryRow(
 		`SELECT id FROM folders WHERE uuid=$1 AND owner_id=$2::BIGINT AND deleted_at IS NOT NULL`,
 		folderID, ownerID,
 	).Scan(&rootID)
@@ -458,16 +468,10 @@ func PurgeFolder(folderID, ownerID string) ([]sdk.File, error) {
 		return nil, err
 	}
 
-	ids, err := folderSubtreeIDs(rootID)
+	ids, err := folderSubtreeIDs(tx, rootID)
 	if err != nil {
 		return nil, err
 	}
-
-	tx, err := DB.Beginx()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	rows, err := tx.Query(`DELETE FROM files WHERE parent_id = ANY($1) RETURNING uuid, created_by, file_size`, pq.Array(ids))
 	if err != nil {
@@ -585,7 +589,7 @@ func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, 
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
 			  AND deleted_at IS NULL ORDER BY name ` + dir + `, id LIMIT $3 OFFSET $4`
 	args := []any{parentID, userID, limit, offset}
-	if parentID == "" || parentID == rootFolderID {
+	if parentID == "" || parentID == shared.ROOTFOLDERID {
 		query = `SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name ` + dir + `, id LIMIT $2 OFFSET $3`
 		args = []any{userID, limit, offset}
 	}
@@ -611,7 +615,7 @@ func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, 
 func CountChildFolders(parentID, userID string) (int, error) {
 	var count int
 
-	if parentID == "" || parentID == rootFolderID {
+	if parentID == "" || parentID == shared.ROOTFOLDERID {
 		err := DB.QueryRow(
 			`SELECT COUNT(*) FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL`,
 			userID,

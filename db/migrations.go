@@ -76,14 +76,26 @@ func isMigrationApplied(name string) (bool, error) {
 	return count > 0, nil
 }
 
+// applyMigration runs a migration and records it in one transaction, so a
+// failure between the two can't leave a half-applied, unrecorded migration
+// that fails again on the next boot.
 func applyMigration(name, body string) error {
-	if _, err := DB.Exec(body); err != nil {
+	tx, err := DB.Begin()
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(body); err != nil {
 		return fmt.Errorf("exec: %w", err)
 	}
 
-	if _, err := DB.Exec("INSERT INTO migrations (name) VALUES ($1)", name); err != nil {
+	if _, err := tx.Exec("INSERT INTO migrations (name) VALUES ($1)", name); err != nil {
 		return fmt.Errorf("record: %w", err)
 	}
 
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
 	return nil
 }

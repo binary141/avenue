@@ -159,10 +159,9 @@ func TestFileLinkLifecycle(t *testing.T) {
 		t.Fatalf("bob's ListUserShares = %+v, %v; must not include alice's link", bobLinks, err)
 	}
 
-	// Someone who isn't the owner can't revoke it: the call is a no-op.
-	if err := client.RevokeShareLink(bob, link.Token); err != nil {
-		t.Fatalf("bob revoke: %v", err)
-	}
+	// Someone who isn't the owner can't revoke it: the link isn't theirs, so
+	// it is reported as not found and left alone.
+	wantStatus(t, "bob revoke", client.RevokeShareLink(bob, link.Token), http.StatusNotFound)
 	if _, err := client.GetShareLinkMeta(anon, link.Token); err != nil {
 		t.Fatalf("link must survive a revoke by a non-owner: %v", err)
 	}
@@ -225,11 +224,17 @@ func TestFileLinkExpiry(t *testing.T) {
 		t.Errorf("ExpiresAt = %v, want about %v", live.ExpiresAt, future)
 	}
 
-	past := time.Now().UTC().Add(-time.Hour)
-	dead, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{ExpiresAt: &past})
+	// The server refuses to create a link that is already expired, so make
+	// one that runs out in a moment and wait for it to.
+	shortLived := time.Now().UTC().Add(linkLifetimeForExpiryTests)
+	dead, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{ExpiresAt: &shortLived})
 	if err != nil {
-		t.Fatalf("create already-expired link: %v", err)
+		t.Fatalf("create short lived link: %v", err)
 	}
+	waitUntil(t, "the short lived link to expire", func() bool {
+		_, err := client.GetShareLinkMeta(anon, dead.Token)
+		return err != nil
+	})
 
 	// A link that has run out stops working, but still shows in the owner's
 	// expired list.
@@ -548,10 +553,8 @@ func TestFolderLinkManagement(t *testing.T) {
 		t.Errorf("bob's ListUserFolderShares = %+v, %v; must not include alice's link", bobAll, err)
 	}
 
-	// A non-owner revoke is a no-op.
-	if err := f.client.RevokeShareFolderLink(f.carol, link.Token); err != nil {
-		t.Fatalf("stranger revoke: %v", err)
-	}
+	// A non-owner revoke is a 404 and leaves the link alone.
+	wantStatus(t, "stranger revoke", f.client.RevokeShareFolderLink(f.carol, link.Token), http.StatusNotFound)
 	if _, err := f.client.GetSharedFolderContents(anon, link.Token); err != nil {
 		t.Fatalf("link must survive a revoke by a non-owner: %v", err)
 	}
@@ -581,12 +584,16 @@ func emailOf(t *testing.T, client *sdk.Client, h http.Header) string {
 func TestFolderLinkExpiryAndLogin(t *testing.T) {
 	f := newFolderLinkFixture(t)
 
-	past := time.Now().UTC().Add(-time.Hour)
-	dead, err := f.client.CreateFolderShareLink(f.alice, f.folderID, sdk.CreateShareLinkRequest{ExpiresAt: &past})
+	shortLived := time.Now().UTC().Add(linkLifetimeForExpiryTests)
+	dead, err := f.client.CreateFolderShareLink(f.alice, f.folderID, sdk.CreateShareLinkRequest{ExpiresAt: &shortLived})
 	skipIfSharingDisabled(t, "folder sharing", err)
 	if err != nil {
-		t.Fatalf("create expired link: %v", err)
+		t.Fatalf("create short lived link: %v", err)
 	}
+	waitUntil(t, "the short lived folder link to expire", func() bool {
+		_, err := f.client.GetSharedFolderContents(anon, dead.Token)
+		return err != nil
+	})
 	gated, err := f.client.CreateFolderShareLink(f.alice, f.folderID, sdk.CreateShareLinkRequest{RequireLogin: true})
 	if err != nil {
 		t.Fatalf("create login-only link: %v", err)

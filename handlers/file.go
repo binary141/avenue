@@ -330,7 +330,9 @@ func (s *Server) Upload(c *gin.Context) {
 		Parent:    parent,
 	}, userID)
 	if err != nil {
-		// what do we want to do if we cannot update the filesize?
+		if deleteErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, userID); deleteErr != nil {
+			logger.Errorf("upload rollback after file update failure: %v", deleteErr)
+		}
 		respond(c, http.StatusInternalServerError, "could not update file size", err)
 		return
 	}
@@ -339,7 +341,11 @@ func (s *Server) Upload(c *gin.Context) {
 	// applied here exactly once.
 	err = db.UpdateUsage(userIDInt, total)
 	if err != nil {
-		// todo should we rollback? Or just have a cron that'll reconcile?
+		// Usage was never applied, so removing the record and blob leaves
+		// nothing behind that quota accounting would miss.
+		if deleteErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, userID); deleteErr != nil {
+			logger.Errorf("upload rollback after usage update failure: %v", deleteErr)
+		}
 		respond(c, http.StatusInternalServerError, "could not update user quota usage", err)
 		return
 	}
@@ -462,6 +468,7 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 	}
 
 	file.Name = newName
+	file.Extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(newName), "."))
 
 	err = db.UpdateFile(*file, userID)
 	if err != nil {
@@ -575,7 +582,7 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 
 	entries := make([]zipEntry, 0, len(files))
 	for _, file := range files {
-		entries = append(entries, zipEntry{Name: file.Name, UUID: file.UUID, Modified: file.CreatedAt})
+		entries = append(entries, zipEntry{Name: sanitizeZipComponent(file.Name), UUID: file.UUID, Modified: file.CreatedAt})
 	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", `attachment; filename="download.zip"`)
@@ -611,7 +618,7 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 
 	zipEntries := make([]zipEntry, 0, len(entries))
 	for _, entry := range entries {
-		zipEntries = append(zipEntries, zipEntry{Name: entry.DirPath + "/" + entry.Name, UUID: entry.UUID, Modified: entry.CreatedAt})
+		zipEntries = append(zipEntries, zipEntry{Name: sanitizeZipPath(entry.DirPath) + "/" + sanitizeZipComponent(entry.Name), UUID: entry.UUID, Modified: entry.CreatedAt})
 	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", contentDispositionAttachment(folder.Name+".zip"))
@@ -629,7 +636,11 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 func (s *Server) writeZip(w io.Writer, entries []zipEntry) {
 	zw := zip.NewWriter(w)
 	defer func() {
-		_ = zw.Close()
+		// Close writes the central directory; without it the archive is
+		// unreadable, so a failure is worth a log line.
+		if err := zw.Close(); err != nil {
+			logger.Errorf("close zip archive: %v", err)
+		}
 	}()
 
 	names := make(map[string]int)
@@ -656,6 +667,27 @@ func (s *Server) writeZip(w io.Writer, entries []zipEntry) {
 		}
 		_ = fileData.Close()
 	}
+}
+
+// sanitizeZipComponent makes a single file or folder name safe to use as one
+// zip path element: separators are replaced and the "." and ".." names (which
+// would escape the extraction directory, "zip slip") are neutralized.
+func sanitizeZipComponent(name string) string {
+	name = strings.NewReplacer("/", "_", `\`, "_").Replace(name)
+	if name == "" || name == "." || name == ".." {
+		return "_"
+	}
+	return name
+}
+
+// sanitizeZipPath applies sanitizeZipComponent to every element of a
+// "/"-joined folder path.
+func sanitizeZipPath(dirPath string) string {
+	parts := strings.Split(dirPath, "/")
+	for i, part := range parts {
+		parts[i] = sanitizeZipComponent(part)
+	}
+	return strings.Join(parts, "/")
 }
 
 // uniqueZipEntryName disambiguates duplicate file names within a single zip

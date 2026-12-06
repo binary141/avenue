@@ -1,6 +1,9 @@
 package db
 
 import (
+	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -102,12 +105,19 @@ func DeleteSessionByIDForUser(id, userID int64) error {
 	return err
 }
 
-func IsValidSession(token string) (Session, bool) {
+// IsValidSession looks up the session for token and reports whether it is
+// valid and unexpired. An unknown token is (Session{}, false, nil); only real
+// database failures return an error, so callers can tell "log in again" from
+// "the database is down".
+func IsValidSession(token string) (Session, bool, error) {
 	s, err := getSessionByToken(token)
-	if err != nil {
-		return Session{}, false
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, false, nil
 	}
-	return s, s.IsValid && s.ExpiresAt >= time.Now().Unix()
+	if err != nil {
+		return Session{}, false, fmt.Errorf("unable to look up session: %w", err)
+	}
+	return s, s.IsValid && s.ExpiresAt >= time.Now().Unix(), nil
 }
 
 func UpdateSession(session Session) (Session, error) {

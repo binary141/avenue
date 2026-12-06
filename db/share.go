@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"time"
 
+	"avenue/backend/logger"
 	"avenue/backend/sdk"
 )
 
@@ -64,8 +65,12 @@ func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogi
 	return link, nil
 }
 
+// touchShareLink records access time. A failure here must not fail the
+// request being served, so it is only logged.
 func touchShareLink(token string) {
-	_, _ = DB.Exec(`UPDATE share_links SET last_accessed = now() WHERE token = $1`, token)
+	if _, err := DB.Exec(`UPDATE share_links SET last_accessed = now() WHERE token = $1`, token); err != nil {
+		logger.Errorf("unable to update last_accessed on share link: %v", err)
+	}
 }
 
 func GetShareLink(token string) (sdk.ShareLink, error) {
@@ -74,7 +79,7 @@ func GetShareLink(token string) (sdk.ShareLink, error) {
 	err := DB.QueryRow(`
 		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
 		FROM share_links sl
-		JOIN files f ON f.id = sl.file_id
+		JOIN files f ON f.id = sl.file_id AND f.deleted_at IS NULL
 		WHERE sl.token = $1
 		  AND COALESCE(sl.expires_at, 'infinity') > now()
 	`, token).Scan(
@@ -170,7 +175,9 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 	return links, rows.Err()
 }
 
+// DeleteShareLink revokes a link createdBy made. Returns sql.ErrNoRows if
+// there is no such link.
 func DeleteShareLink(token, createdBy string) error {
-	_, err := DB.Exec(`DELETE FROM share_links WHERE token = $1 AND created_by = $2::BIGINT`, token, createdBy)
-	return err
+	res, err := DB.Exec(`DELETE FROM share_links WHERE token = $1 AND created_by = $2::BIGINT`, token, createdBy)
+	return requireRowsAffected(res, err)
 }

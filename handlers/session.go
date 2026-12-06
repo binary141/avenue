@@ -21,7 +21,7 @@ func (s *Server) ListSessions(c *gin.Context) {
 	ctx := c.Request.Context()
 	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
 		return
 	}
 
@@ -56,7 +56,7 @@ func (s *Server) RevokeSession(c *gin.Context) {
 	ctx := c.Request.Context()
 	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
 		return
 	}
 
@@ -93,7 +93,7 @@ func (s *Server) RevokeOtherSessions(c *gin.Context) {
 	ctx := c.Request.Context()
 	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
 		return
 	}
 

@@ -40,7 +40,7 @@ func main() {
 	server := handlers.SetupServer()
 
 	if err := shared.CheckBlobRootWritable(server.FS()); err != nil {
-		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR), err)
+		logger.Errorf("uploads directory is not writable (UPLOAD_DIR=%s): %v", shared.GetEnv(shared.ENVUPLOADDIR, shared.DEFAULTUPLOADDIR), err)
 		return
 	}
 

@@ -2,9 +2,9 @@ package db
 
 import (
 	"fmt"
-	"os"
 
 	"avenue/backend/logger"
+	"avenue/backend/shared"
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
@@ -13,11 +13,11 @@ import (
 var DB *sqlx.DB
 
 func Connect() error {
-	host := getenv("DB_HOST", "localhost")
-	port := getenv("DB_PORT", "5432")
-	user := getenv("DB_USER", "user")
-	password := getenv("DB_PASSWORD", "secret")
-	dbname := getenv("DB_DATABASE", "avenue")
+	host := shared.GetEnv("DB_HOST", "localhost")
+	port := shared.GetEnv("DB_PORT", "5432")
+	user := shared.GetEnv("DB_USER", "user")
+	password := shared.GetEnv("DB_PASSWORD", "secret")
+	dbname := shared.GetEnv("DB_DATABASE", "avenue")
 
 	dsn := fmt.Sprintf(
 		"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
@@ -36,11 +36,4 @@ func Connect() error {
 
 	logger.Infof("connected to postgres at %s:%s/%s", host, port, dbname)
 	return nil
-}
-
-func getenv(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

@@ -70,7 +70,7 @@ func SetupServer() Server {
 	}
 
 	fs := afero.NewOsFs()
-	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR))
+	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv(shared.ENVUPLOADDIR, shared.DEFAULTUPLOADDIR))
 	return Server{
 		fs:     jailedFs,
 		router: r,
@@ -248,7 +248,7 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 }
 
 func (s *Server) fileSharingRequired(c *gin.Context) {
-	if !shared.GetEnvBool("ENABLE_FILE_SHARING", false) {
+	if !shared.GetEnvBool(shared.ENVENABLEFILESHARING, false) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -256,7 +256,7 @@ func (s *Server) fileSharingRequired(c *gin.Context) {
 }
 
 func (s *Server) folderSharingRequired(c *gin.Context) {
-	if !shared.GetEnvBool("ENABLE_FOLDER_SHARING", false) {
+	if !shared.GetEnvBool(shared.ENVENABLEFOLDERSHARING, false) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -266,8 +266,9 @@ func (s *Server) folderSharingRequired(c *gin.Context) {
 // allowedOrigins parses the comma separated ALLOWED_ORIGINS env var, dropping
 // blank entries.
 func allowedOrigins() []string {
-	origins := []string{}
-	for _, o := range strings.Split(shared.GetEnv("ALLOWED_ORIGINS", ""), ",") {
+	raw := strings.Split(shared.GetEnv("ALLOWED_ORIGINS", ""), ",")
+	origins := make([]string, 0, len(raw))
+	for _, o := range raw {
 		if o = strings.TrimSpace(o); o != "" {
 			origins = append(origins, o)
 		}
@@ -416,5 +417,5 @@ func (s *Server) Run(address string) error {
 
 // pingHandler is a simple handler to check if the server is running.
 func (s *Server) pingHandler(c *gin.Context) {
-	respond(c, 200, "pong", nil)
+	respond(c, http.StatusOK, "pong", nil)
 }

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,13 +56,19 @@ func CreateSession(userId int64, userAgent, ipAddress, clientType string, window
 		VALUES ($1, $2, $3, $4, $5, $6, (SELECT id FROM session_types WHERE name = $7))
 		RETURNING id, created_at
 	`, s.SessionID, s.ExpiresAt, s.IsValid, s.UserId, s.UserAgent, s.IPAddress, s.ClientType).Scan(&s.ID, &s.CreatedAt)
-	return s, err
+	if err != nil {
+		return s, fmt.Errorf("unable to create session (userId '%d', clientType '%s'): %w", userId, clientType, err)
+	}
+	return s, nil
 }
 
 func scanSession(row rowScanner) (Session, error) {
 	var s Session
 	err := row.Scan(&s.ID, &s.SessionID, &s.ExpiresAt, &s.IsValid, &s.UserId, &s.CreatedAt, &s.UserAgent, &s.IPAddress, &s.ClientType)
-	return s, err
+	if err != nil {
+		return s, fmt.Errorf("unable to scan session: %w", err)
+	}
+	return s, nil
 }
 
 func getSessionByToken(token string) (Session, error) {
@@ -80,7 +87,7 @@ func ListSessionsForUser(userID int64) ([]Session, error) {
 		ORDER BY s.created_at DESC, s.id DESC
 	`, userID, time.Now().Unix())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list sessions for user: %w", err)
 	}
 	defer rows.Close()
 
@@ -88,7 +95,7 @@ func ListSessionsForUser(userID int64) ([]Session, error) {
 	for rows.Next() {
 		s, err := scanSession(rows)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list sessions for user: %w", err)
 		}
 		sessions = append(sessions, s)
 	}
@@ -99,7 +106,10 @@ func ListSessionsForUser(userID int64) ([]Session, error) {
 // userID so a caller can only revoke their own sessions.
 func DeleteSessionByIDForUser(id, userID int64) error {
 	_, err := DB.Exec(`DELETE FROM sessions WHERE id=$1 AND user_id=$2`, id, userID)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete session by id for user (id '%d', userID '%d'): %w", id, userID, err)
+	}
+	return nil
 }
 
 func IsValidSession(token string) (Session, bool) {
@@ -115,12 +125,18 @@ func UpdateSession(session Session) (Session, error) {
 		`UPDATE sessions SET expires_at=$2 WHERE id=$1`,
 		session.ID, session.ExpiresAt,
 	)
-	return session, err
+	if err != nil {
+		return session, fmt.Errorf("unable to update session: %w", err)
+	}
+	return session, nil
 }
 
 func DeleteSession(token string) error {
 	_, err := DB.Exec(`DELETE FROM sessions WHERE uuid=$1`, token)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete session: %w", err)
+	}
+	return nil
 }
 
 // DeleteOtherSessions removes all sessions for the given user except the one
@@ -128,13 +144,19 @@ func DeleteSession(token string) error {
 // while keeping the session that made the change logged in.
 func DeleteOtherSessions(userID int64, exceptToken string) error {
 	_, err := DB.Exec(`DELETE FROM sessions WHERE user_id=$1 AND uuid<>$2`, userID, exceptToken)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete other sessions (userID '%d'): %w", userID, err)
+	}
+	return nil
 }
 
 // DeleteSessionsForUser removes all sessions for the given user.
 func DeleteSessionsForUser(userID int64) error {
 	_, err := DB.Exec(`DELETE FROM sessions WHERE user_id=$1`, userID)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete sessions for user (userID '%d'): %w", userID, err)
+	}
+	return nil
 }
 
 // DeleteExpiredSessions removes every session that is expired or has been
@@ -142,7 +164,7 @@ func DeleteSessionsForUser(userID int64) error {
 func DeleteExpiredSessions() (int64, error) {
 	res, err := DB.Exec(`DELETE FROM sessions WHERE expires_at < $1 OR is_valid = false`, time.Now().Unix())
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("unable to delete expired sessions: %w", err)
 	}
 	return res.RowsAffected()
 }

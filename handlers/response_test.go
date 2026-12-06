@@ -71,7 +71,7 @@ func TestRespond(t *testing.T) {
 		{name: "success with message", status: http.StatusOK, message: "OK", wantMessage: "OK"},
 		{name: "client error carries message and error", status: http.StatusBadRequest, message: "bad", err: errors.New("boom"), wantMessage: "bad", wantError: "boom"},
 		{name: "not found without error", status: http.StatusNotFound, message: "file not found", wantMessage: "file not found"},
-		{name: "server error with empty message", status: http.StatusInternalServerError, err: errors.New("db down"), wantError: "db down"},
+		{name: "server error hides internal detail", status: http.StatusInternalServerError, message: "could not save", err: errors.New("db down"), wantMessage: "could not save", wantError: "Internal Server Error"},
 	}
 
 	for _, tt := range tests {

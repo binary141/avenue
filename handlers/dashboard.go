@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Server) DashboardInfo(c *gin.Context) {
-	serverMax := shared.GetEnvInt64("MAX_FILE_BYTE_SIZE", shared.DEFAULTMAXFILESIZE)
+	serverMax := shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
 	maxFileSize := serverMax
 
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
@@ -26,8 +26,8 @@ func (s *Server) DashboardInfo(c *gin.Context) {
 
 	c.JSON(http.StatusOK, sdk.V1DashboardResponse{
 		MaxFileSize:          maxFileSize,
-		UploadChunkSize:      shared.GetEnvInt64("UPLOAD_CHUNK_SIZE", shared.DEFAULTUPLOADCHUNKSIZE),
-		FileSharingEnabled:   shared.GetEnvBool("ENABLE_FILE_SHARING", false),
-		FolderSharingEnabled: shared.GetEnvBool("ENABLE_FOLDER_SHARING", false),
+		UploadChunkSize:      shared.GetEnvInt64(shared.ENVUPLOADCHUNKSIZE, shared.DEFAULTUPLOADCHUNKSIZE),
+		FileSharingEnabled:   shared.GetEnvBool(shared.ENVENABLEFILESHARING, false),
+		FolderSharingEnabled: shared.GetEnvBool(shared.ENVENABLEFOLDERSHARING, false),
 	})
 }

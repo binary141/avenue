@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/rand"
 	"database/sql"
+	"fmt"
 	"math/big"
 	"time"
 
@@ -19,7 +20,7 @@ func generateToken() (string, error) {
 		// drawn uniformly from charset with no modulo bias.
 		n, err := rand.Int(rand.Reader, charsetLen)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("unable to generate token: %w", err)
 		}
 		b[i] = charset[n.Int64()]
 	}
@@ -42,7 +43,7 @@ func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogi
 
 	token, err := generateToken()
 	if err != nil {
-		return link, err
+		return link, fmt.Errorf("unable to create share link (fileID '%s', createdBy '%s'): %w", fileID, createdBy, err)
 	}
 
 	err = DB.QueryRow(`
@@ -58,7 +59,7 @@ func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogi
 		&link.ID, &link.Token, &link.FileID, &link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin,
 	)
 	if err != nil {
-		return link, err
+		return link, fmt.Errorf("unable to create share link (fileID '%s', createdBy '%s'): %w", fileID, createdBy, err)
 	}
 
 	return link, nil
@@ -101,14 +102,14 @@ func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
 		ORDER BY sl.created_at DESC, sl.id DESC
 	`, fileID, createdBy)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list shares by file: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var l sdk.ShareLink
 		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list shares by file: %w", err)
 		}
 		links = append(links, l)
 	}
@@ -128,14 +129,14 @@ func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
 		ORDER BY sl.created_at DESC, sl.id DESC
 	`, createdBy)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list shares by user: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var l sdk.ShareLinkWithFileName
 		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list shares by user: %w", err)
 		}
 		links = append(links, l)
 	}
@@ -155,14 +156,14 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 		ORDER BY sl.expires_at DESC, sl.id DESC
 	`, createdBy)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to list expired shares by user: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var l sdk.ShareLinkWithFileName
 		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("unable to list expired shares by user: %w", err)
 		}
 		links = append(links, l)
 	}
@@ -172,5 +173,8 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 
 func DeleteShareLink(token, createdBy string) error {
 	_, err := DB.Exec(`DELETE FROM share_links WHERE token = $1 AND created_by = $2::BIGINT`, token, createdBy)
-	return err
+	if err != nil {
+		return fmt.Errorf("unable to delete share link (createdBy '%s'): %w", createdBy, err)
+	}
+	return nil
 }

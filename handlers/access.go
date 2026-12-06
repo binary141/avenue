@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -75,6 +77,22 @@ func resolveUploadOwner(c *gin.Context, userID, parent string) (int64, bool) {
 		return 0, false
 	}
 	return ownerID, true
+}
+
+// respondMoveError maps a db.BulkMove failure to a response: a missing
+// destination is 404, a cross-owner move 403, a folder moved into itself 422,
+// anything else 500. kind names what was moved, for the messages.
+func respondMoveError(c *gin.Context, err error, kind string) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		respond(c, http.StatusNotFound, "destination folder not found", err)
+	case errors.Is(err, db.ErrCrossOwnerMove):
+		respond(c, http.StatusForbidden, kind+" can't be moved between different owners' drives", err)
+	case errors.Is(err, db.ErrMoveIntoSelf):
+		respond(c, http.StatusUnprocessableEntity, "", err)
+	default:
+		respond(c, http.StatusInternalServerError, "could not move "+kind, err)
+	}
 }
 
 // requireRestructure checks that userID may trash or move the file or folder

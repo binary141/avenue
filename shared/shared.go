@@ -22,6 +22,14 @@ const (
 
 	DEFAULTUPLOADDIR = "./avenuectl/temp/"
 
+	// Environment variable names read in more than one place.
+	ENVUPLOADDIR           = "UPLOAD_DIR"
+	ENVENABLEFILESHARING   = "ENABLE_FILE_SHARING"
+	ENVENABLEFOLDERSHARING = "ENABLE_FOLDER_SHARING"
+	ENVUPLOADCHUNKSIZE     = "UPLOAD_CHUNK_SIZE"
+	ENVMAXFILEBYTESIZE     = "MAX_FILE_BYTE_SIZE"
+	ENVREGISTRATIONENABLED = "REGISTRATION_ENABLED"
+
 	// CONTENTSNIFFLEN is how many leading bytes http.DetectContentType
 	// considers; reading more is wasted work.
 	CONTENTSNIFFLEN = 512

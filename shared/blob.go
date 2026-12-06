@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
@@ -36,12 +37,15 @@ func CheckBlobRootWritable(fs afero.Fs) error {
 	const probe = ".avenue-write-check"
 	f, err := fs.OpenFile(probe, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to create write probe '%s': %w", probe, err)
 	}
 	if err := f.Close(); err != nil {
-		return err
+		return fmt.Errorf("unable to close write probe '%s': %w", probe, err)
 	}
-	return fs.Remove(probe)
+	if err := fs.Remove(probe); err != nil {
+		return fmt.Errorf("unable to remove write probe '%s': %w", probe, err)
+	}
+	return nil
 }
 
 // EnsureBlobDir creates the shard directory that BlobPath(uuid) lives in, if
@@ -50,10 +54,13 @@ func EnsureBlobDir(fs afero.Fs, uuid string) error {
 	dir := blobDir(uuid)
 	exists, err := afero.DirExists(fs, dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to check blob dir '%s': %w", dir, err)
 	}
-	if !exists {
-		return fs.MkdirAll(dir, os.ModePerm)
+	if exists {
+		return nil
+	}
+	if err := fs.MkdirAll(dir, os.ModePerm); err != nil {
+		return fmt.Errorf("unable to create blob dir '%s': %w", dir, err)
 	}
 	return nil
 }

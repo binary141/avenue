@@ -86,7 +86,7 @@ func GetUsers() ([]sdk.User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to get users: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	users := make([]sdk.User, 0)
 	for rows.Next() {

@@ -84,7 +84,7 @@ func ListSessionsForUser(userID int64) ([]Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list sessions for user: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var sessions []Session
 	for rows.Next() {

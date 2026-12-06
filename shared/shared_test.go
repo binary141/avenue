@@ -239,7 +239,7 @@ func TestContextGetters(t *testing.T) {
 		},
 		{
 			name:    "plain string key does not collide with typed key",
-			ctx:     context.WithValue(context.Background(), "user_id", "7"),
+			ctx:     context.WithValue(context.Background(), "user_id", "7"), //nolint:staticcheck // SA1029: the plain string key is the point of this case
 			wantErr: true,
 		},
 	}

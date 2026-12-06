@@ -1,0 +1,45 @@
+name: Go autofix
+
+on:
+  pull_request:
+
+# contents: write lets the job push formatting/tidy fixes back to the PR branch.
+permissions:
+  contents: write
+
+concurrency:
+  group: go-autofix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  autofix:
+    # Fork PRs get a read-only token, so pushing back to them cannot work.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Format and tidy
+        run: |
+          git ls-files -z '*.go' | xargs -0 gofmt -s -w
+          go mod tidy
+
+      - name: Push fixes
+        run: |
+          if git diff --quiet; then
+            echo "Nothing to fix"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: gofmt and go mod tidy"
+          git push
+
+      # vet has no autofix, so it fails the check instead of pushing.
+      - name: Vet
+        run: go vet ./...

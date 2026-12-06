@@ -35,7 +35,7 @@ func TestAccessLevelsAreOrdered(t *testing.T) {
 	t.Parallel()
 
 	// Callers compare levels with < and >=, so the ordering is load bearing.
-	if !(AccessNone < AccessViewer && AccessViewer < AccessEditor && AccessEditor < AccessOwner) {
+	if AccessNone >= AccessViewer || AccessViewer >= AccessEditor || AccessEditor >= AccessOwner {
 		t.Fatalf("access levels must be strictly increasing: none=%d viewer=%d editor=%d owner=%d",
 			AccessNone, AccessViewer, AccessEditor, AccessOwner)
 	}

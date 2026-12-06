@@ -114,7 +114,8 @@ func RecordUploadChunk(id string, userID int64, start, end int64) (int64, error)
 	if err != nil {
 		return 0, fmt.Errorf("unable to record upload chunk (id '%s', userID '%d'): %w", id, userID, err)
 	}
-	defer tx.Rollback()
+	// Rollback after a successful Commit returns sql.ErrTxDone, which is expected.
+	defer func() { _ = tx.Rollback() }()
 
 	var exists bool
 	if err := tx.Get(&exists, `SELECT EXISTS(SELECT 1 FROM upload_sessions WHERE id=$1 AND user_id=$2 FOR UPDATE)`, id, userID); err != nil {
@@ -246,7 +247,7 @@ func ListUploadSessionChunks(id string, userID int64) ([]ChunkRange, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list upload session chunks (id '%s'): %w", id, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	ranges := []ChunkRange{}
 	for rows.Next() {
@@ -280,7 +281,7 @@ func ListExpiredUploadSessions(cutoff time.Time) ([]UploadSession, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list expired upload sessions: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	var sessions []UploadSession
 	for rows.Next() {

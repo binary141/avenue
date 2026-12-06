@@ -109,7 +109,7 @@ func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list shares by file: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	for rows.Next() {
 		var l sdk.ShareLink
@@ -136,7 +136,7 @@ func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to list shares by user: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	for rows.Next() {
 		var l sdk.ShareLinkWithFileName
@@ -163,7 +163,7 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 	if err != nil {
 		return nil, fmt.Errorf("unable to list expired shares by user: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
 
 	for rows.Next() {
 		var l sdk.ShareLinkWithFileName

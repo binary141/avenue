@@ -259,15 +259,14 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 	}
 
 	// Determine target folder (query param ?folder=<uuid>, must be in shared subtree)
-	targetFolderUUID := c.Query("folder")
-	if targetFolderUUID == "" {
-		targetFolderUUID = link.FolderUUID
-	} else {
-		inTree, err := db.IsFolderInSubtree(link.FolderIntID, targetFolderUUID)
+	targetFolderUUID := link.FolderUUID
+	if requested := c.Query("folder"); requested != "" {
+		inTree, err := db.IsFolderInSubtree(link.FolderIntID, requested)
 		if err != nil || !inTree {
 			respond(c, http.StatusNotFound, "target folder not found in shared tree", nil)
 			return
 		}
+		targetFolderUUID = requested
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFileSize)
@@ -298,7 +297,7 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 			filename = filepath.Base(part.FileName())
 			extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
-			buf := make([]byte, 512)
+			buf := make([]byte, shared.CONTENTSNIFFLEN)
 			n, err := io.ReadAtLeast(part, buf, 1)
 			if err != nil && err != io.ErrUnexpectedEOF {
 				respond(c, http.StatusInternalServerError, "", err)

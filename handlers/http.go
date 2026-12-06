@@ -32,6 +32,9 @@ var (
 	COOKIESECURE = APPENV == "production"
 )
 
+// corsMaxAge is how long browsers may cache a CORS preflight response.
+const corsMaxAge = 12 * time.Hour
+
 // SessionRollingWindow is how long a web session (and its cookies) stays valid
 // after the most recent authenticated request.
 const SessionRollingWindow = 15 * time.Minute
@@ -67,7 +70,7 @@ func SetupServer() Server {
 	}
 
 	fs := afero.NewOsFs()
-	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv("UPLOAD_DIR", "./avenuectl/temp/"))
+	jailedFs := afero.NewBasePathFs(fs, shared.GetEnv("UPLOAD_DIR", shared.DEFAULTUPLOADDIR))
 	return Server{
 		fs:     jailedFs,
 		router: r,
@@ -155,7 +158,8 @@ func requestSessionToken(c *gin.Context, allowQueryToken bool) (string, bool) {
 // routes where URLs are widely shared and logged. Returns (userID, true) if
 // valid, (0, false) if not.
 func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
-	token, ok := requestSessionToken(c, false)
+	allowQueryToken := false
+	token, ok := requestSessionToken(c, allowQueryToken)
 	if !ok {
 		return 0, false
 	}
@@ -167,7 +171,8 @@ func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
 }
 
 func (s *Server) isAuthenticated(c *gin.Context) bool {
-	token, ok := requestSessionToken(c, false)
+	allowQueryToken := false
+	token, ok := requestSessionToken(c, allowQueryToken)
 	if !ok {
 		return false
 	}
@@ -181,7 +186,8 @@ func (s *Server) userIDExists(userID string) bool {
 }
 
 func (s *Server) sessionCheck(c *gin.Context) {
-	s.sessionCheckImpl(c, false)
+	allowQueryToken := false
+	s.sessionCheckImpl(c, allowQueryToken)
 }
 
 // sessionCheckAllowQueryToken behaves like sessionCheck but also accepts the
@@ -191,7 +197,8 @@ func (s *Server) sessionCheck(c *gin.Context) {
 // proxies, and Referer headers, so this must not be used as the default for
 // the whole secured API.
 func (s *Server) sessionCheckAllowQueryToken(c *gin.Context) {
-	s.sessionCheckImpl(c, true)
+	allowQueryToken := true
+	s.sessionCheckImpl(c, allowQueryToken)
 }
 
 func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
@@ -204,7 +211,6 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 		return
 	}
 
-	// see if the session is valid
 	session, valid := db.IsValidSession(token)
 	if !valid {
 		c.AbortWithStatus(http.StatusUnauthorized)
@@ -219,7 +225,6 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 	window := sessionWindow(session.ClientType)
 	session.ExpiresAt = time.Now().Add(window).Unix()
 
-	// update the session to be a rolling timeout
 	_, err := db.UpdateSession(session)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", errors.New("could not update session"))
@@ -234,12 +239,9 @@ func (s *Server) sessionCheckImpl(c *gin.Context, allowQueryToken bool) {
 
 	rc := c.Request.Context()
 
-	// Add a new value to the context
 	newCtx := context.WithValue(rc, shared.USERCOOKIENAME, session.UserId)
-	// put the session data into the context
 	newCtx = context.WithValue(newCtx, shared.SESSIONCOOKIENAME, token)
 
-	// Update the request with the new context
 	c.Request = c.Request.WithContext(newCtx)
 
 	c.Next()
@@ -264,14 +266,10 @@ func (s *Server) folderSharingRequired(c *gin.Context) {
 func (s *Server) SetupRoutes() {
 	allowedOrigins := shared.GetEnv("ALLOWED_ORIGINS", "")
 
-	logger.Errorf("%+v", allowedOrigins)
-
 	originsList := strings.Split(allowedOrigins, ",")
 	for i, o := range originsList {
 		originsList[i] = strings.TrimSpace(o)
 	}
-
-	logger.Errorf("%+v", originsList)
 
 	c := cors.Config{
 		AllowOrigins: originsList,
@@ -284,7 +282,7 @@ func (s *Server) SetupRoutes() {
 		// origin allowlist (never "*") in ALLOWED_ORIGINS.
 		AllowCredentials: true,
 		ExposeHeaders:    []string{"Content-Length"},
-		MaxAge:           12 * time.Hour,
+		MaxAge:           corsMaxAge,
 	}
 
 	s.router.Use(cors.New(c))
@@ -404,7 +402,5 @@ func (s *Server) Run(address string) error {
 
 // pingHandler is a simple handler to check if the server is running.
 func (s *Server) pingHandler(c *gin.Context) {
-	ctx := c.Request.Context()
-	logger.Debugf("ctx val: %s", ctx.Value(shared.USERCOOKIENAME))
 	respond(c, 200, "pong", nil)
 }

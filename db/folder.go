@@ -576,24 +576,16 @@ func CountTrashedFolders(ownerID string) (int, error) {
 // parameterize ORDER BY; it's a typed sdk.SortDirection so callers can't pass
 // arbitrary strings.
 func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, offset int) ([]sdk.Folder, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-
+	query := `
+		SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+			  AND deleted_at IS NULL ORDER BY name ` + string(sortDir) + ` LIMIT $3 OFFSET $4`
+	args := []any{parentID, userID, limit, offset}
 	if parentID == "" || parentID == rootFolderID {
-		rows, err = DB.Query(
-			`SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name `+string(sortDir)+` LIMIT $2 OFFSET $3`,
-			userID, limit, offset,
-		)
-	} else {
-		rows, err = DB.Query(`
-			SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders
-			WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
-				  AND deleted_at IS NULL ORDER BY name `+string(sortDir)+` LIMIT $3 OFFSET $4`,
-			parentID, userID, limit, offset,
-		)
+		query = `SELECT id, uuid, name, COALESCE(parent_id, 0), owner_id FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL ORDER BY name ` + string(sortDir) + ` LIMIT $2 OFFSET $3`
+		args = []any{userID, limit, offset}
 	}
+	rows, err := DB.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -614,21 +606,21 @@ func ListChildFolder(parentID, userID string, sortDir sdk.SortDirection, limit, 
 // of parentID, for computing pagination totals alongside ListChildFolder.
 func CountChildFolders(parentID, userID string) (int, error) {
 	var count int
-	var err error
 
 	if parentID == "" || parentID == rootFolderID {
-		err = DB.QueryRow(
+		err := DB.QueryRow(
 			`SELECT COUNT(*) FROM folders WHERE parent_id IS NULL AND owner_id=$1::BIGINT AND deleted_at IS NULL`,
 			userID,
 		).Scan(&count)
-	} else {
-		err = DB.QueryRow(`
-			SELECT COUNT(*) FROM folders
-			WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
-				  AND deleted_at IS NULL`,
-			parentID, userID,
-		).Scan(&count)
+		return count, err
 	}
+
+	err := DB.QueryRow(`
+		SELECT COUNT(*) FROM folders
+		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+			  AND deleted_at IS NULL`,
+		parentID, userID,
+	).Scan(&count)
 	return count, err
 }
 

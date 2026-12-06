@@ -56,11 +56,6 @@ func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection,
 	includeFolders := itemType == "" || itemType == sdk.FolderItemTypeFolder
 	includeFiles := itemType == "" || itemType == sdk.FolderItemTypeFile
 
-	var (
-		rows *sql.Rows
-		err  error
-	)
-
 	if parentID == "" || parentID == rootFolderID {
 		folderQuery := `
 			SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
@@ -76,26 +71,30 @@ func ListFolderItems(parentID, userID, sortBy string, sortDir sdk.SortDirection,
 			WHERE fi.parent_id IS NULL AND fi.created_by = $1::BIGINT AND fi.deleted_at IS NULL`
 
 		query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $2 OFFSET $3`
-		rows, err = DB.Query(query, userID, limit, offset)
-	} else {
-		folderQuery := `
-			SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
-			       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,
-			       f.owner_id, 0::BIGINT AS created_by, f.created_at, f.deleted_at
-			FROM folders f
-			WHERE f.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
-			  AND f.deleted_at IS NULL`
-		fileQuery := `
-			SELECT 'file' AS item_type, fi.id, fi.uuid, fi.name, fi.extension, fi.mime_type,
-			       fi.file_size, fi.checksum, COALESCE(fi.parent_id, 0) AS parent_id,
-			       0::BIGINT AS owner_id, fi.created_by, fi.created_at, fi.deleted_at
-			FROM files fi
-			WHERE fi.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
-			  AND fi.deleted_at IS NULL`
-
-		query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $3 OFFSET $4`
-		rows, err = DB.Query(query, parentID, userID, limit, offset)
+		rows, err := DB.Query(query, userID, limit, offset)
+		if err != nil {
+			return nil, err
+		}
+		return scanFolderItems(rows)
 	}
+
+	folderQuery := `
+		SELECT 'folder' AS item_type, f.id, f.uuid, f.name, '' AS extension, '' AS mime_type,
+		       0::BIGINT AS file_size, NULL::TEXT AS checksum, COALESCE(f.parent_id, 0) AS parent_id,
+		       f.owner_id, 0::BIGINT AS created_by, f.created_at, f.deleted_at
+		FROM folders f
+		WHERE f.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+		  AND f.deleted_at IS NULL`
+	fileQuery := `
+		SELECT 'file' AS item_type, fi.id, fi.uuid, fi.name, fi.extension, fi.mime_type,
+		       fi.file_size, fi.checksum, COALESCE(fi.parent_id, 0) AS parent_id,
+		       0::BIGINT AS owner_id, fi.created_by, fi.created_at, fi.deleted_at
+		FROM files fi
+		WHERE fi.parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= 1)
+		  AND fi.deleted_at IS NULL`
+
+	query := "SELECT * FROM (" + combineQueries(includeFolders, includeFiles, folderQuery, fileQuery) + `) combined` + orderBy + ` LIMIT $3 OFFSET $4`
+	rows, err := DB.Query(query, parentID, userID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

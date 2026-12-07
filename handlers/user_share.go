@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/sdk"
 	"avenue/backend/shared"
@@ -72,6 +73,8 @@ func (s *Server) createUserShare(c *gin.Context, resourceType, resourceID string
 		respond(c, http.StatusInternalServerError, "could not create share", err)
 		return
 	}
+
+	s.recordAudit(c, audit.UserShareCreate, map[string]any{"resource_type": resourceType, "resource_id": resourceID, "grantee_id": grantee.ID, "role": req.Role})
 
 	c.JSON(http.StatusCreated, sdk.UserShare{
 		ID:               shareID,
@@ -156,6 +159,7 @@ func (s *Server) UpdateUserShare(c *gin.Context) {
 		return
 	}
 
+	s.recordAudit(c, audit.UserShareUpdate, map[string]any{"share_id": shareID, "role": req.Role})
 	c.Status(http.StatusOK)
 }
 
@@ -183,6 +187,7 @@ func (s *Server) DeleteUserShare(c *gin.Context) {
 		return
 	}
 
+	s.recordAudit(c, audit.UserShareRevoke, map[string]any{"share_id": shareID})
 	c.Status(http.StatusNoContent)
 }
 

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
@@ -112,6 +113,8 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		return
 	}
 
+	s.recordAudit(c, audit.ShareLinkCreate, map[string]any{"kind": "file", "file_id": fileID, "token_ref": shareTokenRef(link.Token)})
+
 	c.JSON(http.StatusCreated, sdk.V1ShareLinkResponse{
 		Token:     link.Token,
 		ExpiresAt: link.ExpiresAt,
@@ -159,6 +162,7 @@ func (s *Server) UpdateShareLink(c *gin.Context) {
 		return
 	}
 
+	s.recordAudit(c, audit.ShareLinkUpdate, map[string]any{"kind": "file", "token_ref": shareTokenRef(c.Param("token"))})
 	c.Status(http.StatusOK)
 }
 
@@ -270,6 +274,7 @@ func (s *Server) RevokeShareLink(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
+	s.recordAudit(c, audit.ShareLinkRevoke, map[string]any{"kind": "file", "token_ref": shareTokenRef(token)})
 	c.Status(http.StatusOK)
 }
 
@@ -327,6 +332,8 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
+
+	s.recordAudit(c, audit.ShareLinkAccess, map[string]any{"kind": "file", "file_id": file.UUID, "token_ref": shareTokenRef(token)})
 
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))

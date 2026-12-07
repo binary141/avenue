@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
@@ -24,6 +25,7 @@ import (
 type Server struct {
 	router *gin.Engine
 	fs     afero.Fs
+	audit  audit.Auditor
 }
 
 // authHeader carries the session token for non-browser clients.
@@ -91,6 +93,7 @@ func SetupServer() Server {
 	return Server{
 		fs:     jailedFs,
 		router: r,
+		audit:  audit.New(db.DB),
 	}
 }
 

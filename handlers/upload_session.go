@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
@@ -433,6 +434,8 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not create file record", err)
 		return
 	}
+
+	s.recordAudit(c, audit.FileUpload, map[string]any{"file_id": fileRecord.UUID, "parent_id": session.Parent, "size": fileRecord.FileSize})
 
 	c.JSON(http.StatusCreated, fileRecord)
 }

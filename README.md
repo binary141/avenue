@@ -28,6 +28,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 
 **Accounts and security**
 - Sign in with email and password, and manage active sessions (view them and sign out of individual or all other sessions).
+- Change your own password from the profile page. You must enter your current password, and your other sessions are signed out.
 - Reset a forgotten password by email. Admins can also send password reset emails to users.
 - Self-registration is available if enabled; otherwise accounts are created by an administrator.
 - Login and password-reset attempts are rate limited to slow down brute-force attempts.
@@ -140,19 +141,6 @@ Email is optional, but password resets and invites require it.
 | `SESSION_SWEEP_INTERVAL` | `1h` | How often expired or revoked sessions are removed from the database. |
 | `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked upload is kept before cleanup. |
 | `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often unfinished uploads are checked for cleanup. |
-
-## Maintenance
-
-### Re-sharding stored blobs
-
-`cmd/reshard-blobs` is a one-off tool for installations that predate the sharded blob layout. It moves each file from the old `{createdBy}/{uuid}` path under `UPLOAD_DIR` to `{uuid[0:2]}/{uuid[2:4]}/{uuid}`, and backfills the stored checksum for files that don't have one. It is safe to re-run: files already at their sharded path are left in place, and files with a checksum are skipped.
-
-```sh
-make reshard-blobs-dry-run   # report what would change; touches nothing
-make reshard-blobs           # move blobs and update the database
-```
-
-Stop the API before running it without the dry run. The running server expects blobs at their old paths until they're moved.
 
 ## Frontend
 

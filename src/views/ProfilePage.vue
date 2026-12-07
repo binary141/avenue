@@ -117,66 +117,84 @@ const passwordMismatch = computed(() =>
   password.value !== '' && passwordConfirmation.value !== '' && password.value !== passwordConfirmation.value
 )
 
-async function updateProfile() {
-  submitting.value = true
-  error.value = undefined
-
-  const payload: Record<string, string | null> & { id: string } = {
-    id: `${usersStore.userData.data.id}`,
+// validatePasswordChange returns the first problem with the password fields,
+// or undefined when no password change is requested or it is valid. It runs
+// before any request so a bad password never saves a half-finished profile.
+function validatePasswordChange(): string | undefined {
+  if (!password.value) {
+    return undefined
   }
 
+  if (password.value !== passwordConfirmation.value) {
+    return "Passwords need to match"
+  }
+
+  const minPasswordLen = 8
+  if (password.value.length < minPasswordLen) {
+    return `Password needs to be at least ${minPasswordLen} characters long`
+  }
+
+  if (!currentPassword.value) {
+    return "Current password is required"
+  }
+
+  return undefined
+}
+
+function showError(body: { error?: string } | undefined) {
+  error.value = body?.error || "An error occurred, try again later"
+  submitting.value = false
+}
+
+async function updateProfile() {
+  error.value = undefined
+  successMsg.value = ''
+
+  const passwordError = validatePasswordChange()
+  if (passwordError) {
+    error.value = passwordError
+    return
+  }
+
+  submitting.value = true
+
+  const profileChanges: { firstName?: string | null; lastName?: string | null; email?: string } = {}
   if (isFNameDirty.value) {
-    payload.firstName = fName.value
+    profileChanges.firstName = fName.value
   }
 
   if (isLNameDirty.value) {
-    payload.lastName = lName.value
+    profileChanges.lastName = lName.value
   }
 
   if (isEmailDirty.value) {
-    payload.email = email.value
+    profileChanges.email = email.value
+  }
+
+  if (Object.keys(profileChanges).length > 0) {
+    const response = await usersStore.updateUser({
+      id: usersStore.userData.data.id,
+      ...profileChanges,
+    })
+    if (!response.ok) {
+      showError(response.body)
+      return
+    }
+
+    originalFName.value = fName.value
+    originalLName.value = lName.value
+    originalEmail.value = email.value
   }
 
   if (password.value) {
-    if (password.value !== passwordConfirmation.value) {
-      error.value = "Passwords need to match"
-      submitting.value = false
+    const response = await usersStore.updatePassword({
+      password: password.value,
+      currentPassword: currentPassword.value,
+    })
+    if (!response.ok) {
+      showError(response.body)
       return
     }
-
-    const minPasswordLen = 8
-    if (password.value.length < minPasswordLen) {
-      error.value = `Password needs to be at least ${minPasswordLen} characters long`
-      submitting.value = false
-      return
-    }
-
-    if (!currentPassword.value) {
-      error.value = "Current password is required"
-      submitting.value = false
-      return
-    }
-
-    payload.password = password.value
-    payload.currentPassword = currentPassword.value
-  }
-
-  if (Object.keys(payload).length === 0) {
-    submitting.value = false
-    return
-  }
-
-  const response = await usersStore.updateUser(payload)
-  if (!response || !response.ok) {
-    let errorVal = "An error occurred, try again later"
-    if (response.body.error) {
-      errorVal = response.body.error
-    }
-
-    error.value = errorVal;
-
-    submitting.value = false
-    return
   }
 
   successMsg.value = "Successfully updated profile!"

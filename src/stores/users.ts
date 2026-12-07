@@ -135,8 +135,12 @@ export const useUsersStore = defineStore('users', () => {
 
         return response;
     }
-    async function updatePassword() {
-        // TODO: Implement password update logic
+    // updatePassword changes the signed-in user's own password. The server
+    // checks currentPassword and signs out the user's other sessions.
+    async function updatePassword(req: { password: string; currentPassword: string }) {
+        const response = await api({ url: 'v1/user/password', method: 'PATCH', json: req })
+
+        return response;
     }
 
     return {

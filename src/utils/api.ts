@@ -37,9 +37,11 @@ export interface ResponseHandlerParams extends HandlerParamsBase {
   body: JsonValue;
 }
 
-let apiRoot = "";
+// Default to the site root. An empty root would make "v1/..." paths relative to
+// the current page, so a page under /admin would call /admin/v1/... instead.
+let apiRoot = "/";
 if (import.meta.env.VITE_APP_API_URL) {
-  apiRoot = import.meta.env.VITE_APP_API_URL || "";
+  apiRoot = import.meta.env.VITE_APP_API_URL;
 }
 const ORIG_API_ROOT = apiRoot;
 

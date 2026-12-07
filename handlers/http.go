@@ -400,6 +400,11 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.PATCH("/folder/:folderID/restore", s.RestoreFolder)
 	securedRouterV1.DELETE("/folder/:folderID/purge", s.PurgeFolder)
 
+	// -- audit routes (admins only) -- //
+	auditRoutes := securedRouterV1.Group("/audit", s.adminRequired)
+	auditRoutes.GET("/events", s.ListAuditEvents)
+	auditRoutes.GET("/event-types", s.ListAuditEventTypes)
+
 	// -- trash routes -- //
 	securedRouterV1.GET("/trash", s.ListTrash)
 	securedRouterV1.POST("/trash/empty", s.EmptyTrash)

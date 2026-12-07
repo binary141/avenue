@@ -6,9 +6,11 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +60,11 @@ var eventTypes = []EventType{
 	UserShareCreate, UserShareUpdate, UserShareRevoke,
 }
 
+// EventTypes returns every accepted event type, in the order they are defined.
+func EventTypes() []EventType {
+	return slices.Clone(eventTypes)
+}
+
 // DefaultListLimit is the number of events List returns when Filter.Limit is 0.
 const DefaultListLimit = 100
 
@@ -65,15 +72,56 @@ const DefaultListLimit = 100
 // rows from a log that only grows.
 const MaxListLimit = 500
 
-// Event is one recorded action. On input to Record, ID is ignored and a zero
-// OccurredAt is replaced with the current time.
+// Event is one recorded action. On input to Record, ID and UserEmail are
+// ignored and a zero OccurredAt is replaced with the current time.
 type Event struct {
 	ID         int64
 	Type       EventType
-	UserID     int64 // 0 when no signed-in user took the action. User IDs start at 1.
+	UserID     int64  // 0 when no signed-in user took the action. User IDs start at 1.
+	UserEmail  string // set by List from the users table; empty when UserID is 0
 	IPAddress  string
 	Body       map[string]any
 	OccurredAt time.Time
+}
+
+// Cursor is a position in the newest-first ordering of events. Events are
+// ordered by OccurredAt then ID, so the pair is unique and a page can resume
+// exactly where the previous one ended, even when many events share a time.
+type Cursor struct {
+	OccurredAt time.Time
+	ID         int64
+}
+
+// Cursor returns the position of e in the event ordering.
+func (e Event) Cursor() Cursor {
+	return Cursor{OccurredAt: e.OccurredAt, ID: e.ID}
+}
+
+// Encode returns an opaque token for the cursor, safe to put in a URL query.
+func (c Cursor) Encode() string {
+	raw := c.OccurredAt.UTC().Format(time.RFC3339Nano) + "|" + strconv.FormatInt(c.ID, 10)
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// DecodeCursor parses a token produced by Cursor.Encode.
+func DecodeCursor(token string) (Cursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return Cursor{}, fmt.Errorf("unable to decode audit cursor: %w", err)
+	}
+	timePart, idPart, ok := strings.Cut(string(raw), "|")
+	if !ok {
+		return Cursor{}, fmt.Errorf("unable to decode audit cursor: missing separator")
+	}
+	occurredAt, err := time.Parse(time.RFC3339Nano, timePart)
+	if err != nil {
+		return Cursor{}, fmt.Errorf("unable to decode audit cursor time '%s': %w", timePart, err)
+	}
+	id, err := strconv.ParseInt(idPart, 10, 64)
+	if err != nil || id < 1 {
+		return Cursor{}, fmt.Errorf("unable to decode audit cursor id '%s'", idPart)
+	}
+	return Cursor{OccurredAt: occurredAt, ID: id}, nil
 }
 
 // Filter selects events for List. Zero values mean "don't filter on this".
@@ -82,6 +130,7 @@ type Filter struct {
 	UserID int64     // 0 matches every user, including anonymous events
 	From   time.Time // inclusive; zero means no lower bound
 	To     time.Time // exclusive; zero means no upper bound
+	Before *Cursor   // only events strictly older than this; nil means the newest
 	Limit  int       // 0 uses DefaultListLimit; must not exceed MaxListLimit
 }
 
@@ -100,14 +149,15 @@ func New(db *sqlx.DB) Auditor {
 	return &sqlAuditor{db: db}
 }
 
-func (t EventType) valid() bool {
+// Valid reports whether t is one of the types the module accepts.
+func (t EventType) Valid() bool {
 	return slices.Contains(eventTypes, t)
 }
 
 // Record stores event. It rejects unknown event types before touching the
 // database.
 func (a *sqlAuditor) Record(ctx context.Context, event Event) error {
-	if !event.Type.valid() {
+	if !event.Type.Valid() {
 		return fmt.Errorf("unable to record audit event: unknown type '%s'", event.Type)
 	}
 
@@ -150,7 +200,7 @@ func (a *sqlAuditor) List(ctx context.Context, filter Filter) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	if filter.Type != "" && !filter.Type.valid() {
+	if filter.Type != "" && !filter.Type.Valid() {
 		return nil, fmt.Errorf("unable to list audit events: unknown type '%s'", filter.Type)
 	}
 	if !filter.From.IsZero() && !filter.To.IsZero() && !filter.To.After(filter.From) {
@@ -176,11 +226,20 @@ func (a *sqlAuditor) List(ctx context.Context, filter Filter) ([]Event, error) {
 	if !filter.To.IsZero() {
 		addArg("e.occurred_at < $%d", filter.To)
 	}
+	if filter.Before != nil {
+		// Row comparison, not occurred_at alone: events can share a timestamp,
+		// and the id breaks the tie so no event is skipped or repeated.
+		args = append(args, filter.Before.OccurredAt, filter.Before.ID)
+		clauses = append(clauses, fmt.Sprintf("(e.occurred_at, e.id) < ($%d, $%d)", len(args)-1, len(args)))
+	}
 
+	// Users are soft-deleted, so their email is still available for events they
+	// made earlier. Anonymous events have no user and so no email.
 	query := `
-		SELECT e.id, t.name, COALESCE(e.user_id, 0), e.ip_address, e.body, e.occurred_at
+		SELECT e.id, t.name, COALESCE(e.user_id, 0), COALESCE(u.email, ''), e.ip_address, e.body, e.occurred_at
 		FROM audit_events e
-		JOIN audit_event_types t ON t.id = e.event_type_id`
+		JOIN audit_event_types t ON t.id = e.event_type_id
+		LEFT JOIN users u ON u.id = e.user_id`
 	if len(clauses) > 0 {
 		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
@@ -233,7 +292,7 @@ func scanEvent(row rowScanner) (Event, error) {
 		eventType string
 		bodyJSON  []byte
 	)
-	err := row.Scan(&event.ID, &eventType, &event.UserID, &event.IPAddress, &bodyJSON, &event.OccurredAt)
+	err := row.Scan(&event.ID, &eventType, &event.UserID, &event.UserEmail, &event.IPAddress, &bodyJSON, &event.OccurredAt)
 	if err != nil {
 		return event, fmt.Errorf("unable to scan audit event: %w", err)
 	}

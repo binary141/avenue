@@ -45,6 +45,17 @@
         <span class="sidebar-icon" v-html="icons.admin" />
         Admin
       </RouterLink>
+
+      <RouterLink
+        v-if="isAdmin"
+        to="/admin/audit"
+        class="sidebar-link sidebar-link--nested"
+        active-class="sidebar-link--active"
+        @click="emit('navigate')"
+      >
+        <span class="sidebar-icon" v-html="icons.audit" />
+        Audit Log
+      </RouterLink>
     </nav>
 
     <div class="sidebar-spacer" />
@@ -87,6 +98,7 @@ const icons = {
   admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/></svg>',
   user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c1-3.5 4-5.5 7-5.5s6 2 7 5.5"/></svg>',
   sessions: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>',
+  audit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><rect x="9" y="2.5" width="6" height="3" rx="1"/><path d="M9 11h6M9 15h6"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="M15 8l4 4-4 4M19 12H9"/></svg>',
 }
 </script>
@@ -141,6 +153,11 @@ const icons = {
 .sidebar-link--active {
   background-color: var(--primary);
   color: var(--text);
+}
+
+.sidebar-link--nested {
+  padding-left: 2.25rem;
+  font-size: 0.85rem;
 }
 
 .sidebar-link--danger {

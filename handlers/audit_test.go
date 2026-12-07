@@ -17,6 +17,10 @@ type fakeAuditor struct {
 	events   []audit.Event
 	calls    int
 	onRecord func(call int) error
+
+	// listEvents is returned by List, and lastFilter records the filter it got.
+	listEvents []audit.Event
+	lastFilter audit.Filter
 }
 
 func (f *fakeAuditor) Record(_ context.Context, event audit.Event) error {
@@ -37,8 +41,11 @@ func (f *fakeAuditor) Record(_ context.Context, event audit.Event) error {
 	return nil
 }
 
-func (f *fakeAuditor) List(context.Context, audit.Filter) ([]audit.Event, error) {
-	return nil, nil
+func (f *fakeAuditor) List(_ context.Context, filter audit.Filter) ([]audit.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastFilter = filter
+	return f.listEvents, nil
 }
 
 func (f *fakeAuditor) snapshot() []audit.Event {

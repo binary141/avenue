@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/email"
 	"avenue/backend/logger"
@@ -69,6 +70,13 @@ func (s *Server) login(c *gin.Context, clientType string) {
 
 	u, err := s.authorize(req.Email, req.Password)
 	if errors.Is(err, errInvalidCredentials) {
+		// The account is unknown or the password is wrong, so no user is
+		// recorded: the two cases must not be told apart in the log either.
+		s.recordAudits(audit.Event{
+			Type:      audit.UserLoginFailed,
+			IPAddress: c.ClientIP(),
+			Body:      map[string]any{"client_type": clientType, "reason": "invalid_credentials"},
+		})
 		c.Status(http.StatusUnauthorized)
 		return
 	}
@@ -80,6 +88,12 @@ func (s *Server) login(c *gin.Context, clientType string) {
 	// Checked after the password so a disabled account can't be probed
 	// without knowing its credentials.
 	if !u.CanLogin {
+		s.recordAudits(audit.Event{
+			Type:      audit.UserLoginFailed,
+			UserID:    u.ID,
+			IPAddress: c.ClientIP(),
+			Body:      map[string]any{"client_type": clientType, "reason": "account_disabled"},
+		})
 		respond(c, http.StatusForbidden, "", errors.New("this account cannot sign in"))
 		return
 	}
@@ -98,6 +112,13 @@ func (s *Server) login(c *gin.Context, clientType string) {
 		c.SetCookie(string(shared.USERCOOKIENAME), strconv.FormatInt(u.ID, 10), maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
 		c.SetCookie(string(shared.SESSIONCOOKIENAME), session.SessionID, maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
 	}
+
+	s.recordAudits(audit.Event{
+		Type:      audit.UserLogin,
+		UserID:    u.ID,
+		IPAddress: c.ClientIP(),
+		Body:      map[string]any{"client_type": clientType},
+	})
 
 	c.JSON(http.StatusOK, sdk.V1LoginResponse{
 		Message:   "OK",
@@ -144,6 +165,7 @@ func (s *Server) Logout(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.UserLogout, nil)
 	respond(c, http.StatusOK, "OK", nil)
 }
 

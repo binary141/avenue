@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
@@ -58,6 +59,8 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
+
+	s.recordUserAudit(c, audit.ShareLinkCreate, map[string]any{"kind": "folder", "folder_id": folderID, "token_ref": shareTokenRef(link.Token)})
 
 	c.JSON(http.StatusCreated, sdk.V1ShareLinkResponse{
 		Token:     link.Token,
@@ -116,6 +119,7 @@ func (s *Server) UpdateFolderShareLink(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.ShareLinkUpdate, map[string]any{"kind": "folder", "token_ref": shareTokenRef(c.Param("token"))})
 	c.Status(http.StatusOK)
 }
 
@@ -192,6 +196,7 @@ func (s *Server) RevokeShareFolderLink(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
+	s.recordUserAudit(c, audit.ShareLinkRevoke, map[string]any{"kind": "folder", "token_ref": shareTokenRef(token)})
 	c.Status(http.StatusOK)
 }
 
@@ -449,6 +454,19 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		return
 	}
 
+	// An anonymous upload has no user of its own; the link owner is the
+	// folder's owner, not the uploader, so it is not recorded as the actor.
+	var uploaderID int64
+	if authed {
+		uploaderID = creatorID
+	}
+	s.recordAudits(audit.Event{
+		Type:      audit.FileUpload,
+		UserID:    uploaderID,
+		IPAddress: c.ClientIP(),
+		Body:      map[string]any{"file_id": fileID, "parent_id": targetFolderUUID, "size": total, "via_share_link": true, "token_ref": shareTokenRef(link.Token)},
+	})
+
 	c.Status(http.StatusCreated)
 }
 
@@ -487,6 +505,8 @@ func (s *Server) DownloadSharedFolderFile(c *gin.Context) {
 		return
 	}
 	defer func() { _ = fileData.Close() }()
+
+	s.recordShareAccess(c, map[string]any{"kind": "folder", "folder_id": link.FolderUUID, "file_id": file.UUID, "token_ref": shareTokenRef(link.Token)})
 
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
@@ -537,6 +557,8 @@ func (s *Server) DownloadSharedFolderZip(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not list folder contents", err)
 		return
 	}
+
+	s.recordShareAccess(c, map[string]any{"kind": "folder", "folder_id": folderUUID, "token_ref": shareTokenRef(link.Token)})
 
 	s.streamFolderZip(c, folder.Name, entries)
 }

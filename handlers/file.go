@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
@@ -359,6 +360,8 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FileUpload, map[string]any{"file_id": fileID, "parent_id": parent, "size": total})
+
 	c.JSON(http.StatusCreated, sdk.File{
 		UUID:      fileID,
 		Name:      filename,
@@ -440,6 +443,7 @@ func (s *Server) MoveFile(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FileMove, map[string]any{"file_id": fileID, "parent_id": req.Parent})
 	c.Status(http.StatusOK)
 }
 
@@ -480,6 +484,7 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FileRename, map[string]any{"file_id": file.UUID, "name": newName})
 	c.Status(http.StatusOK)
 }
 
@@ -525,6 +530,8 @@ func (s *Server) GetFile(c *gin.Context) {
 	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
 
 	c.Writer.Flush()
+
+	s.recordUserAudit(c, audit.FileDownload, map[string]any{"file_id": file.UUID})
 
 	// ----- Stream file to client -----
 	if _, err := io.Copy(c.Writer, fileData); err != nil {
@@ -583,6 +590,12 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 	for _, file := range files {
 		entries = append(entries, zipEntry{Name: sanitizeZipComponent(file.Name), UUID: file.UUID, Modified: file.CreatedAt})
 	}
+	fileIDs := make([]string, 0, len(files))
+	for _, file := range files {
+		fileIDs = append(fileIDs, file.UUID)
+	}
+	s.recordUserAudit(c, audit.FileDownload, auditBodies("file_id", fileIDs, nil)...)
+
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", `attachment; filename="download.zip"`)
 	c.Header("Cache-Control", "no-cache")
@@ -742,6 +755,7 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FileDelete, map[string]any{"file_id": c.Param("fileID")})
 	c.Status(http.StatusOK)
 }
 
@@ -781,6 +795,8 @@ func (s *Server) RestoreFile(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FileRestore, map[string]any{"file_id": c.Param("fileID")})
+
 	resp, err := trashRestoreResponse(userID, "File restored")
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not count trashed items", err)
@@ -815,6 +831,7 @@ func (s *Server) PurgeFile(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FilePurge, map[string]any{"file_id": f.UUID})
 	c.Status(http.StatusOK)
 }
 
@@ -879,34 +896,40 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not list trashed files", err)
 		return
 	}
+	var purgedFileBodies []map[string]any
 	for _, f := range files {
 		purged, err := db.PurgeFileForUser(f.UUID, userID)
 		if err != nil {
 			logger.Errorf("empty trash: purge file %s: %v", f.UUID, err)
 			continue
 		}
+		purgedFileBodies = append(purgedFileBodies, map[string]any{"file_id": purged.UUID})
 		if err := sweeper.ReleasePurgedFile(s.fs, *purged); err != nil {
 			logger.Errorf("empty trash: %v", err)
 		}
 	}
+	s.recordUserAudit(c, audit.FilePurge, purgedFileBodies...)
 
 	folders, err := db.ListTrashedFolders(userID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not list trashed folders", err)
 		return
 	}
+	var purgedFolderBodies []map[string]any
 	for _, folder := range folders {
 		purgedFiles, err := db.PurgeFolder(folder.UUID, userID)
 		if err != nil {
 			logger.Errorf("empty trash: purge folder %s: %v", folder.UUID, err)
 			continue
 		}
+		purgedFolderBodies = append(purgedFolderBodies, map[string]any{"folder_id": folder.UUID})
 		for _, f := range purgedFiles {
 			if err := sweeper.ReleasePurgedFile(s.fs, f); err != nil {
 				logger.Errorf("empty trash: %v", err)
 			}
 		}
 	}
+	s.recordUserAudit(c, audit.FolderPurge, purgedFolderBodies...)
 
 	c.Status(http.StatusOK)
 }

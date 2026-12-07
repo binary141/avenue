@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
 	"avenue/backend/sdk"
@@ -51,7 +52,7 @@ func (s *Server) CreateFolder(c *gin.Context) {
 		parentID = parentFolder.ID
 	}
 
-	_, err = db.CreateFolder(&sdk.Folder{
+	folderUUID, err := db.CreateFolder(&sdk.Folder{
 		Name:     req.Name,
 		OwnerID:  ownerIDInt,
 		ParentID: parentID,
@@ -60,6 +61,7 @@ func (s *Server) CreateFolder(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "Internal server error", err)
 		return
 	}
+	s.recordUserAudit(c, audit.FolderCreate, map[string]any{"folder_id": folderUUID, "parent_id": req.Parent})
 	c.Status(http.StatusCreated)
 }
 
@@ -91,6 +93,7 @@ func (s *Server) DeleteFolder(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FolderDelete, map[string]any{"folder_id": folderID})
 	respond(c, http.StatusOK, "Folder moved to trash", nil)
 }
 
@@ -118,6 +121,8 @@ func (s *Server) BulkDelete(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not delete items", err)
 		return
 	}
+	s.recordUserAudit(c, audit.FileDelete, auditBodies("file_id", req.FileIDs, nil)...)
+	s.recordUserAudit(c, audit.FolderDelete, auditBodies("folder_id", req.FolderIDs, nil)...)
 
 	respond(c, http.StatusOK, "Items moved to trash", nil)
 }
@@ -146,6 +151,8 @@ func (s *Server) BulkRestore(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not restore items", err)
 		return
 	}
+	s.recordUserAudit(c, audit.FileRestore, auditBodies("file_id", req.FileIDs, nil)...)
+	s.recordUserAudit(c, audit.FolderRestore, auditBodies("folder_id", req.FolderIDs, nil)...)
 
 	resp, err := trashRestoreResponse(userID, "Items restored")
 	if err != nil {
@@ -186,6 +193,9 @@ func (s *Server) BulkMove(c *gin.Context) {
 		respondMoveError(c, err, "items")
 		return
 	}
+	moveFields := map[string]any{"parent_id": req.Parent}
+	s.recordUserAudit(c, audit.FileMove, auditBodies("file_id", req.FileIDs, moveFields)...)
+	s.recordUserAudit(c, audit.FolderMove, auditBodies("folder_id", req.FolderIDs, moveFields)...)
 
 	respond(c, http.StatusOK, "Items moved", nil)
 }
@@ -208,6 +218,8 @@ func (s *Server) RestoreFolder(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "could not restore folder", err)
 		return
 	}
+
+	s.recordUserAudit(c, audit.FolderRestore, map[string]any{"folder_id": c.Param("folderID")})
 
 	resp, err := trashRestoreResponse(userID, "Folder restored")
 	if err != nil {
@@ -244,6 +256,7 @@ func (s *Server) PurgeFolder(c *gin.Context) {
 		}
 	}
 
+	s.recordUserAudit(c, audit.FolderPurge, map[string]any{"folder_id": c.Param("folderID")})
 	c.Status(http.StatusOK)
 }
 
@@ -281,6 +294,7 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 		return
 	}
 
+	s.recordUserAudit(c, audit.FolderRename, map[string]any{"folder_id": c.Param("folderID"), "name": newName})
 	c.Status(http.StatusOK)
 }
 

@@ -141,6 +141,7 @@ Email is optional, but password resets and invites require it.
 | `SESSION_SWEEP_INTERVAL` | `1h` | How often expired or revoked sessions are removed from the database. |
 | `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked upload is kept before cleanup. |
 | `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often unfinished uploads are checked for cleanup. |
+| `AUDIT_RETENTION_DAYS` | *(unset)* | Number of days audit events are kept. Unset keeps them indefinitely. Must be a positive whole number; invalid values are logged and treated as unset. |
 
 ## Frontend
 

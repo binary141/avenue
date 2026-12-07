@@ -47,14 +47,13 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 		return
 	}
 
-	// Folder links don't store a password yet, so refuse rather than create a
-	// link the caller believes is protected.
-	if req.Password != "" {
-		respond(c, http.StatusBadRequest, "", errors.New("passwords are only supported on file share links"))
+	passwordHash, err := hashSharePassword(req.Password)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
 
-	link, err := db.CreateShareFolderLink(folderID, userID, req.ExpiresAt, req.RequireLogin, req.AllowUpload, req.MaxFileSize)
+	link, err := db.CreateShareFolderLink(folderID, userID, req.ExpiresAt, req.RequireLogin, req.AllowUpload, req.MaxFileSize, passwordHash)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
@@ -65,6 +64,50 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 		ExpiresAt: link.ExpiresAt,
 		CreatedAt: link.CreatedAt,
 	})
+}
+
+// UpdateFolderShareLink — PATCH /v1/share/folder/:token
+// Sets a folder link's expiry and password. The body is required because an
+// empty one would otherwise clear the expiry by accident.
+func (s *Server) UpdateFolderShareLink(c *gin.Context) {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	var req sdk.UpdateShareFolderLinkRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	if req.Password != "" && req.ClearPassword {
+		respond(c, http.StatusBadRequest, "", errors.New("password and clear_password cannot both be set"))
+		return
+	}
+
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		respond(c, http.StatusBadRequest, "", errors.New("expires_at must be in the future"))
+		return
+	}
+
+	passwordHash, err := hashSharePassword(req.Password)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	if err := db.UpdateShareFolderLink(c.Param("token"), userID, req.ExpiresAt, passwordHash, req.ClearPassword); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "share link not found", nil)
+			return
+		}
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	c.Status(http.StatusOK)
 }
 
 // ListFolderShares — GET /v1/folder/:folderID/shares
@@ -539,6 +582,22 @@ func (s *Server) resolveShareFolderLink(c *gin.Context) (sdk.ShareFolderLink, bo
 	}
 	if link.RequireLogin && !s.isAuthenticated(c) {
 		respond(c, http.StatusUnauthorized, "authentication required", nil)
+		return sdk.ShareFolderLink{}, false
+	}
+
+	// Every public folder route, including upload and zip, goes through here,
+	// so the password gate covers all of them.
+	hash, err := db.GetShareFolderLinkPasswordHash(token)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		return sdk.ShareFolderLink{}, false
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return sdk.ShareFolderLink{}, false
+	}
+	if err := checkSharePassword(token, hash, c.GetHeader(sdk.ShareLinkHeaderPassword)); err != nil {
+		respond(c, sharePasswordStatus(err), "", err)
 		return sdk.ShareFolderLink{}, false
 	}
 	return link, true

@@ -118,6 +118,7 @@
           <div class="flex-1 min-w-0">
             <p class="font-medium text-sm truncate">
               {{ share.folder_name || '(deleted folder)' }}
+              <span v-if="share.has_password" title="Password protected">🔒</span>
             </p>
             <p class="font-mono text-xs truncate" style="color: var(--text-secondary);">
               {{ folderShareLinkURL(share.token) }}
@@ -129,6 +130,15 @@
             <p>{{ share.expires_at ? 'Expires ' + formatDate(share.expires_at) : 'Never expires' }}</p>
             <p>{{ share.last_accessed ? 'Last accessed ' + formatDate(share.last_accessed) : 'Never accessed' }}</p>
           </div>
+
+          <AppButton
+            @click="openFolderEdit(share)"
+            variant="secondary"
+            size="sm"
+            class="shrink-0"
+          >
+            Edit
+          </AppButton>
 
           <AppButton
             @click="copyLink(share.token, 'folder')"
@@ -212,9 +222,9 @@
     </div>
 
     <!-- Edit file link -->
-    <AppModal :show="!!editingShare" width="460px" @close="closeEdit">
+    <AppModal :show="!!editingShare || !!editingFolderShare" width="460px" @close="closeEdit">
       <template #header>
-        <h3 class="text-lg font-bold">Edit link for "{{ editingShare?.file_name }}"</h3>
+        <h3 class="text-lg font-bold">Edit link for "{{ editingLinkName }}"</h3>
       </template>
 
       <div class="flex flex-col gap-4">
@@ -223,7 +233,7 @@
           <input id="editExpiresAt" v-model="editExpiresAt" type="datetime-local" class="w-full text-sm" />
         </div>
 
-        <div>
+        <div v-if="editingShare">
           <label for="editMaxDownloads" class="block text-xs font-medium mb-1" style="color: var(--text-secondary);">Max downloads (leave blank for no limit)</label>
           <input id="editMaxDownloads" v-model="editMaxDownloads" type="number" min="1" step="1" class="w-full text-sm" />
         </div>
@@ -235,7 +245,7 @@
 
         <div v-if="editProtected">
           <label for="editPassword" class="block text-xs font-medium mb-1" style="color: var(--text-secondary);">
-            {{ editingShare?.has_password ? 'New password (leave blank to keep the current one)' : 'Password (4–128 characters)' }}
+            {{ editingHasPassword ? 'New password (leave blank to keep the current one)' : 'Password (4–128 characters)' }}
           </label>
           <input
             id="editPassword"
@@ -289,6 +299,7 @@ interface FolderShareLink {
   created_at: string;
   last_accessed: string | null;
   require_login: boolean;
+  has_password: boolean;
 }
 
 const loading = ref(true);
@@ -301,7 +312,10 @@ const copied = ref<Record<string, boolean>>({});
 const sortKey = ref<'name' | 'date'>('date');
 const sortDir = ref<'asc' | 'desc'>('desc');
 
+// The link being edited is a file link (editingShare) or a folder link
+// (editingFolderShare). Only one is set at a time.
 const editingShare = ref<ShareWithFile | null>(null);
+const editingFolderShare = ref<FolderShareLink | null>(null);
 const editExpiresAt = ref('');
 const editMaxDownloads = ref('');
 const editProtected = ref(false);
@@ -324,6 +338,9 @@ const sortedShares = computed(() => sortByKey(shares.value, s => s.file_name || 
 const sortedFolderShares = computed(() => sortByKey(folderShares.value, s => s.folder_name || ''));
 const sortedExpiredShares = computed(() => sortByKey(expiredShares.value, s => s.file_name || ''));
 const sortedExpiredFolderShares = computed(() => sortByKey(expiredFolderShares.value, s => s.folder_name || ''));
+
+const editingLinkName = computed(() => editingShare.value?.file_name ?? editingFolderShare.value?.folder_name ?? '');
+const editingHasPassword = computed(() => editingShare.value?.has_password ?? editingFolderShare.value?.has_password ?? false);
 
 function shareLinkURL(token: string): string {
   return `${window.location.origin}/share/${token}`;
@@ -355,15 +372,26 @@ function openEdit(share: ShareWithFile) {
   editError.value = '';
 }
 
+function openFolderEdit(share: FolderShareLink) {
+  editingFolderShare.value = share;
+  editExpiresAt.value = toLocalInput(share.expires_at);
+  editProtected.value = share.has_password;
+  editPassword.value = '';
+  editError.value = '';
+}
+
 function closeEdit() {
   editingShare.value = null;
+  editingFolderShare.value = null;
   editMaxDownloads.value = '';
   editPassword.value = '';
   editError.value = '';
 }
 
 async function saveEdit() {
-  const share = editingShare.value;
+  const fileShare = editingShare.value;
+  const folderShare = editingFolderShare.value;
+  const share = fileShare ?? folderShare;
   if (!share) return;
 
   if (editProtected.value && editPassword.value.length > 0 && editPassword.value.length < 4) {
@@ -385,7 +413,8 @@ async function saveEdit() {
     body.expires_at = new Date(editExpiresAt.value).toISOString();
   }
   // Like the expiry, the download limit is sent in full: blank removes it.
-  if (editMaxDownloads.value) {
+  // Folder links have no download limit.
+  if (fileShare && editMaxDownloads.value) {
     body.max_downloads = Number(editMaxDownloads.value);
   }
   if (!editProtected.value && share.has_password) {
@@ -394,8 +423,9 @@ async function saveEdit() {
     body.password = editPassword.value;
   }
 
+  const url = fileShare ? `v1/share/${share.token}` : `v1/share/folder/${share.token}`;
   editSaving.value = true;
-  const response = await api({ url: `v1/share/${share.token}`, method: 'PATCH', json: body });
+  const response = await api({ url, method: 'PATCH', json: body });
   editSaving.value = false;
 
   if (!response.ok) {
@@ -404,11 +434,19 @@ async function saveEdit() {
   }
 
   const hasPassword = body.clear_password ? false : body.password ? true : share.has_password;
-  shares.value = shares.value.map(s =>
-    s.token === share.token
-      ? { ...s, expires_at: body.expires_at ?? null, max_downloads: body.max_downloads ?? 0, has_password: hasPassword }
-      : s,
-  );
+  if (fileShare) {
+    shares.value = shares.value.map(s =>
+      s.token === share.token
+        ? { ...s, expires_at: body.expires_at ?? null, max_downloads: body.max_downloads ?? 0, has_password: hasPassword }
+        : s,
+    );
+  } else {
+    folderShares.value = folderShares.value.map(s =>
+      s.token === share.token
+        ? { ...s, expires_at: body.expires_at ?? null, has_password: hasPassword }
+        : s,
+    );
+  }
   closeEdit();
 }
 

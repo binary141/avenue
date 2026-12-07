@@ -156,17 +156,6 @@ func TestFileLinkPasswordRateLimit(t *testing.T) {
 	wantStatus(t, "correct password after the limit", err, http.StatusTooManyRequests)
 }
 
-func TestFolderLinkRejectsPassword(t *testing.T) {
-	t.Parallel()
-	client, a, _, _ := sharedUsers(t)
-	alice := a.h
-
-	folderID := mustCreateFolder(t, client, alice, uniqueName("pwfolder"), "")
-	_, err := client.CreateFolderShareLink(alice, folderID, sdk.CreateShareLinkRequest{Password: "open-sesame"})
-	skipIfSharingDisabled(t, "folder sharing", err)
-	wantStatus(t, "folder link with password", err, http.StatusBadRequest)
-}
-
 func TestFileLinkPasswordLengthValidated(t *testing.T) {
 	t.Parallel()
 	client, a, _, _ := sharedUsers(t)

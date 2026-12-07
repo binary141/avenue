@@ -40,6 +40,12 @@ func (c *Client) ListExpiredUserFolderShares(h http.Header) ([]ShareFolderLink, 
 	return out, err
 }
 
+// UpdateShareFolderLink changes a folder share link's expiry and password. See
+// UpdateShareFolderLinkRequest for how each field is applied.
+func (c *Client) UpdateShareFolderLink(h http.Header, token string, req UpdateShareFolderLinkRequest) error {
+	return c.request(h, http.MethodPatch, fmt.Sprintf("/v1/share/folder/%s", token), req, nil)
+}
+
 // RevokeShareFolderLink revokes a folder share link.
 func (c *Client) RevokeShareFolderLink(h http.Header, token string) error {
 	return c.request(h, http.MethodDelete, fmt.Sprintf("/v1/share/folder/%s", token), nil, nil)

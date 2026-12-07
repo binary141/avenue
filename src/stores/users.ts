@@ -118,13 +118,17 @@ export const useUsersStore = defineStore('users', () => {
 
         return response;
     }
-    async function updateUser(req: Partial<User>) {
+    // updateUser edits the user named by req.id, which may be someone else when
+    // an admin is editing them. Only the signed-in user's record is kept here.
+    async function updateUser(req: Partial<Omit<User, 'id'>> & { id: number | string }) {
         userData.value.loading = true;
-        const response = await api({ url: `v1/user/${userData.value.data.id}`, method: 'PATCH', json: req})
+        const response = await api({ url: `v1/user/${req.id}`, method: 'PATCH', json: req})
         userData.value.loading = false;
 
         if (response.ok) {
-            userData.value.data = response.body as User;
+            if (String(req.id) === String(userData.value.data.id)) {
+                userData.value.data = response.body as User;
+            }
         } else {
             userData.value.error = response.body;
         }

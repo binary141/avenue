@@ -121,9 +121,9 @@ async function updateProfile() {
   submitting.value = true
   error.value = undefined
 
-  const payload: Record<string, string | null> = {}
-
-  payload.id = `${usersStore.userData.data.id}`
+  const payload: Record<string, string | null> & { id: string } = {
+    id: `${usersStore.userData.data.id}`,
+  }
 
   if (isFNameDirty.value) {
     payload.firstName = fName.value

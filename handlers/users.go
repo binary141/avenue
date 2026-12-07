@@ -429,11 +429,19 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		}
 	}
 
+	// Disabling sign-in on your own account would leave no admin able to get back in.
+	disablesLogin := caller.IsAdmin && req.CanLogin != nil && !*req.CanLogin
+	if disablesLogin && isSelf {
+		respond(c, http.StatusConflict, "", errors.New("you can't disable your own sign-in"))
+		return
+	}
+
 	// Only admins may change these.
 	update := db.UserUpdate{Email: req.Email, FirstName: req.FirstName, LastName: req.LastName}
 	if caller.IsAdmin {
 		update.IsAdmin = req.IsAdmin
 		update.Quota = req.Quota
+		update.CanLogin = req.CanLogin
 	}
 
 	var hashed []byte
@@ -462,6 +470,15 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", fmt.Errorf("update user: %w", err))
 		return
+	}
+
+	// Signed-in sessions are revoked so the user is out immediately, not at their
+	// next request. The session check also refuses disabled accounts, so a
+	// failure here is logged rather than failing the update.
+	if disablesLogin {
+		if err := db.DeleteSessionsForUser(updatedUser.ID); err != nil {
+			logger.Errorf("revoke sessions after sign-in disabled: %v", err)
+		}
 	}
 
 	if hashed != nil {

@@ -55,6 +55,12 @@
                 Admin
               </span>
               <span v-else class="opacity-60 text-sm">User</span>
+              <span
+                v-if="!user.canLogin"
+                class="ml-2 px-2 py-1 text-xs rounded bg-red-600 text-white"
+              >
+                Sign-in disabled
+              </span>
             </td>
             <td class="px-4 py-2 admin-table-cell">
               {{ formatBytes(user.spaceUsed) }}
@@ -115,6 +121,20 @@
             />
             <label for="isAdmin" class="text-sm font-medium">
               Administrator
+            </label>
+          </div>
+
+          <!-- Sign-in: a disabled account can't log in and its open sessions end -->
+          <div v-if="modalMode === 'edit'" class="flex items-center gap-2">
+            <input
+              id="canLogin"
+              type="checkbox"
+              v-model="form.canLogin"
+              :disabled="editingUserId === usersStore.userData.data.id"
+              class="admin-checkbox h-4 w-4 rounded"
+            />
+            <label for="canLogin" class="text-sm font-medium">
+              Can sign in
             </label>
           </div>
 
@@ -285,6 +305,7 @@ interface UserForm {
   email: string
   password: string
   isAdmin: boolean
+  canLogin: boolean
   quotaValue: number
   quotaUnit: 'MiB' | 'GiB'
   sendEmail: boolean
@@ -296,6 +317,7 @@ const form = reactive<UserForm>({
   email: '',
   password: '',
   isAdmin: false,
+  canLogin: true,
   quotaValue: 0,
   quotaUnit: 'GiB',
   sendEmail: false,
@@ -347,6 +369,7 @@ function openEditModal(user: User) {
   form.lastName = user.lastName ?? ''
   form.email = user.email
   form.isAdmin = user.isAdmin
+  form.canLogin = user.canLogin
   form.password = ''
 
   if (user.quota && user.quota > 0) {
@@ -416,6 +439,7 @@ async function submitUser() {
       lastName: form.lastName,
       email: form.email,
       isAdmin: form.isAdmin,
+      canLogin: form.canLogin,
       quota: quotaToBytes(),
       ...(form.password ? { password: form.password } : {}),
     }
@@ -443,6 +467,7 @@ function resetForm() {
   form.email = ''
   form.password = ''
   form.isAdmin = false
+  form.canLogin = true
   form.quotaValue = 0
   form.quotaUnit = 'GiB'
   form.sendEmail = false

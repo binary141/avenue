@@ -34,6 +34,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 
 **Administration**
 - Admins can list and create users, edit a user's name, email, admin status, and storage quota, reset a user's password, and send password reset emails. The last remaining admin can't be demoted.
+- Turn a user's sign-in off and back on. Turning it off also signs them out everywhere. An admin can't turn off their own sign-in.
 - A seeded root admin account is created on first boot.
 - A dashboard gives an overview of the account's files and storage.
 

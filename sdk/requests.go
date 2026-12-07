@@ -32,6 +32,8 @@ type UpdateProfileRequest struct {
 	FirstName       *string `json:"firstName,omitempty" binding:"omitempty,max=64"`
 	LastName        *string `json:"lastName,omitempty" binding:"omitempty,max=64"`
 	Quota           *int64  `json:"quota,omitempty" binding:"omitempty,min=0"`
+	// CanLogin enables or disables sign-in. Only admins may change it.
+	CanLogin *bool `json:"canLogin,omitempty"`
 }
 
 type UpdatePasswordRequest struct {

@@ -35,6 +35,7 @@
         <div class="flex items-center gap-3 pt-4">
           <span class="text-4xl">📁</span>
           <h1 class="text-2xl font-bold text-white">{{ contents.folder_name }}</h1>
+          <a :href="zipURL" class="ml-auto text-sm text-blue-300 hover:underline" download>Download as zip</a>
         </div>
 
         <!-- Breadcrumb -->
@@ -215,6 +216,12 @@ type File_ = globalThis.File;
 const apiRoot = (import.meta.env.VITE_APP_API_URL || '').replace(/\/$/, '');
 const token = computed(() => route.params.token as string);
 const subFolderUUID = computed(() => route.query.sub as string | undefined);
+
+// zipURL downloads the folder being viewed, including any subfolders nested in it.
+const zipURL = computed(() => {
+  const base = `${apiRoot}/api/share/folder/${token.value}/zip`;
+  return subFolderUUID.value ? `${base}?folder=${encodeURIComponent(subFolderUUID.value)}` : base;
+});
 const currentUserId = computed(() => usersStore.userData.data.id);
 
 function fileDownloadURL(fileUUID: string): string {

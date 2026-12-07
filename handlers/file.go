@@ -609,18 +609,24 @@ func (s *Server) downloadFolderZip(c *gin.Context, userID, folderID string) {
 		return
 	}
 
-	entries, err := db.ListFolderFilesForZip(folderID, userID)
+	entries, err := db.ListFolderTreeFilesForZip(folder.ID)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not list folder contents", err)
 		return
 	}
 
+	s.streamFolderZip(c, folder.Name, entries)
+}
+
+// streamFolderZip sends entries as a zip attachment named after folderName.
+// The caller must have already checked that the requester may read the folder.
+func (s *Server) streamFolderZip(c *gin.Context, folderName string, entries []db.ZipFileEntry) {
 	zipEntries := make([]zipEntry, 0, len(entries))
 	for _, entry := range entries {
 		zipEntries = append(zipEntries, zipEntry{Name: sanitizeZipPath(entry.DirPath) + "/" + sanitizeZipComponent(entry.Name), UUID: entry.UUID, Modified: entry.CreatedAt})
 	}
 	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", contentDispositionAttachment(folder.Name+".zip"))
+	c.Header("Content-Disposition", contentDispositionAttachment(folderName+".zip"))
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
 	c.Status(http.StatusOK)

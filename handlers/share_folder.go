@@ -447,6 +447,48 @@ func (s *Server) DownloadSharedFolderFile(c *gin.Context) {
 	}
 }
 
+// DownloadSharedFolderZip — GET /api/share/folder/:token/zip[?folder=<uuid>]
+// Streams the shared folder as a zip, or the subfolder named by ?folder= when
+// it is inside the shared tree.
+func (s *Server) DownloadSharedFolderZip(c *gin.Context) {
+	link, ok := s.resolveShareFolderLink(c)
+	if !ok {
+		return
+	}
+
+	folderUUID := link.FolderUUID
+	if requested := c.Query("folder"); requested != "" {
+		inTree, err := db.IsFolderInSubtree(link.FolderIntID, requested)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", err)
+			return
+		}
+		if !inTree {
+			respond(c, http.StatusNotFound, "folder not found in shared tree", nil)
+			return
+		}
+		folderUUID = requested
+	}
+
+	folder, err := db.GetFolder(folderUUID, fmt.Sprint(link.CreatedBy))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "folder not found", err)
+			return
+		}
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	entries, err := db.ListFolderTreeFilesForZip(folder.ID)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not list folder contents", err)
+		return
+	}
+
+	s.streamFolderZip(c, folder.Name, entries)
+}
+
 // effectiveMaxFileSize returns linkMax if it is non-zero, otherwise the server default.
 func effectiveMaxFileSize(linkMax int64) int64 {
 	if linkMax > 0 {

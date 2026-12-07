@@ -112,16 +112,16 @@ func folderSubtreeIDs(q sqlx.Queryer, rootID int64) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-// ListFolderFilesForZip returns every file nested (at any depth) under
-// folderID, if userID can see it, along with the path of the containing folder
-// relative to folderID's own name. Used to build a folder download zip that
-// preserves the folder's directory structure.
-func ListFolderFilesForZip(folderID, userID string) ([]ZipFileEntry, error) {
+// ListFolderTreeFilesForZip returns every live file nested (at any depth) under
+// rootID, with the path of each file's containing folder starting at rootID's
+// own name. Used to build a folder zip that preserves the directory structure.
+// The caller must have already checked that the requester may see rootID.
+func ListFolderTreeFilesForZip(rootID int64) ([]ZipFileEntry, error) {
 	rows, err := DB.Query(`
 		WITH RECURSIVE subtree AS (
 			SELECT id, name::text AS dir_path
 			FROM folders
-			WHERE uuid = $1 AND folder_access(id, $2::BIGINT) >= $3 AND deleted_at IS NULL
+			WHERE id = $1 AND deleted_at IS NULL
 			UNION ALL
 			SELECT f.id, s.dir_path || '/' || f.name
 			FROM folders f
@@ -133,7 +133,7 @@ func ListFolderFilesForZip(folderID, userID string) ([]ZipFileEntry, error) {
 		JOIN files ON files.parent_id = subtree.id
 		WHERE files.deleted_at IS NULL
 		ORDER BY subtree.dir_path, files.name, files.id
-	`, folderID, userID, AccessViewer)
+	`, rootID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to list folder files for zip: %w", err)
 	}

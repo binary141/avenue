@@ -309,7 +309,7 @@
               <span class="flex-1 font-mono text-xs share-modal-subtext truncate">{{ shareLinkURL(link.token) }}</span>
               <span v-if="link.has_password" class="text-xs share-modal-muted whitespace-nowrap shrink-0" title="Password protected">🔒</span>
               <span class="text-xs share-modal-muted whitespace-nowrap shrink-0">
-                {{ link.download_count ?? 0 }} {{ link.download_count === 1 ? 'download' : 'downloads' }}
+                {{ link.download_count ?? 0 }}<template v-if="link.max_downloads"> of {{ link.max_downloads }}</template> {{ link.download_count === 1 ? 'download' : 'downloads' }}
               </span>
               <span class="text-xs share-modal-muted whitespace-nowrap shrink-0">
                 {{ link.expires_at ? formatExpiry(link.expires_at) : 'Never expires' }}
@@ -345,6 +345,18 @@
             type="password"
             autocomplete="new-password"
             maxlength="128"
+            class="w-full text-sm"
+          />
+        </div>
+
+        <div class="mb-4">
+          <label for="shareMaxDownloads" class="block text-xs font-medium share-modal-muted mb-1">Max downloads (optional, blank for no limit)</label>
+          <input
+            id="shareMaxDownloads"
+            v-model="shareMaxDownloads"
+            type="number"
+            min="1"
+            step="1"
             class="w-full text-sm"
           />
         </div>
@@ -753,12 +765,14 @@ interface ShareLinkItem {
   created_at: string;
   has_password?: boolean;
   download_count?: number;
+  max_downloads?: number;
 }
 
 const sharingFile = ref<FolderItem | null>(null);
 const shareExpiresAt = ref('');
 const shareRequireLogin = ref(false);
 const sharePassword = ref('');
+const shareMaxDownloads = ref('');
 const shareLinks = ref<ShareLinkItem[]>([]);
 const sharesLoading = ref(false);
 const shareGenerating = ref(false);
@@ -1272,6 +1286,7 @@ function openShareModal(file: FolderItem) {
   shareExpiresAt.value = ''
   shareRequireLogin.value = false
   sharePassword.value = ''
+  shareMaxDownloads.value = ''
   shareLinks.value = []
   shareTokenCopied.value = {}
   loadFileShares(file.uuid)
@@ -1283,6 +1298,7 @@ function closeShareModal() {
   shareExpiresAt.value = ''
   shareRequireLogin.value = false
   sharePassword.value = ''
+  shareMaxDownloads.value = ''
   shareTokenCopied.value = {}
 }
 
@@ -1290,7 +1306,7 @@ async function generateShareLink() {
   if (!sharingFile.value) return
   shareGenerating.value = true
 
-  const body: { expires_at?: string; require_login?: boolean; password?: string } = {}
+  const body: { expires_at?: string; require_login?: boolean; password?: string; max_downloads?: number } = {}
   if (shareExpiresAt.value) {
     body.expires_at = new Date(shareExpiresAt.value).toISOString()
   }
@@ -1299,6 +1315,9 @@ async function generateShareLink() {
   }
   if (sharePassword.value) {
     body.password = sharePassword.value
+  }
+  if (shareMaxDownloads.value) {
+    body.max_downloads = Number(shareMaxDownloads.value)
   }
 
   const response = await api({
@@ -1316,9 +1335,11 @@ async function generateShareLink() {
       created_at: response.body.created_at,
       has_password: Boolean(body.password),
       download_count: 0,
+      max_downloads: body.max_downloads ?? 0,
     })
     shareExpiresAt.value = ''
     sharePassword.value = ''
+    shareMaxDownloads.value = ''
     const fileId = sharingFile.value.uuid
     sharedFileCounts.value[fileId] = (sharedFileCounts.value[fileId] || 0) + 1
   } else {

@@ -106,7 +106,7 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		return
 	}
 
-	link, err := db.CreateShareLink(fileID, userID, req.ExpiresAt, req.RequireLogin, passwordHash)
+	link, err := db.CreateShareLink(fileID, userID, req.ExpiresAt, req.RequireLogin, passwordHash, req.MaxDownloads)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
@@ -150,7 +150,7 @@ func (s *Server) UpdateShareLink(c *gin.Context) {
 		return
 	}
 
-	if err := db.UpdateShareLink(c.Param("token"), userID, req.ExpiresAt, passwordHash, req.ClearPassword); err != nil {
+	if err := db.UpdateShareLink(c.Param("token"), userID, req.ExpiresAt, req.MaxDownloads, passwordHash, req.ClearPassword); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "share link not found", nil)
 			return
@@ -167,7 +167,7 @@ func (s *Server) GetShareLinkMeta(c *gin.Context) {
 
 	link, err := db.GetShareLink(token)
 	if err != nil {
-		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		respond(c, http.StatusNotFound, "share link not found, expired, or used up", nil)
 		return
 	}
 
@@ -178,7 +178,7 @@ func (s *Server) GetShareLinkMeta(c *gin.Context) {
 
 	hash, err := db.GetShareLinkPasswordHash(token)
 	if err != nil {
-		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		respond(c, http.StatusNotFound, "share link not found, expired, or used up", nil)
 		return
 	}
 	if err := checkSharePassword(token, hash, c.GetHeader(sdk.ShareLinkHeaderPassword)); err != nil {
@@ -278,7 +278,7 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 
 	link, err := db.GetShareLink(token)
 	if err != nil {
-		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		respond(c, http.StatusNotFound, "share link not found, expired, or used up", nil)
 		return
 	}
 
@@ -289,7 +289,7 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 
 	hash, err := db.GetShareLinkPasswordHash(token)
 	if err != nil {
-		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		respond(c, http.StatusNotFound, "share link not found, expired, or used up", nil)
 		return
 	}
 	if err := checkSharePassword(token, hash, c.GetHeader(sdk.ShareLinkHeaderPassword)); err != nil {
@@ -317,8 +317,16 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 		_ = fileData.Close()
 	}()
 
-	// Counted once the file is open, so a missing blob isn't counted as a download.
-	db.RecordShareLinkDownload(token)
+	// Claimed once the file is open, so a missing blob isn't counted as a
+	// download. The claim enforces max_downloads, so it must come before streaming.
+	if err := db.ClaimShareLinkDownload(token); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusGone, "share link has reached its download limit", nil)
+			return
+		}
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
 
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))

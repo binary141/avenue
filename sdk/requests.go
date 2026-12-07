@@ -102,14 +102,18 @@ type CreateShareLinkRequest struct {
 	AllowUpload  bool       `json:"allow_upload"`
 	MaxFileSize  int64      `json:"max_file_size" binding:"min=0"`
 	Password     string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
+	// MaxDownloads caps the number of downloads. 0 (or omitted) means no limit.
+	MaxDownloads int64 `json:"max_downloads,omitempty" binding:"min=0"`
 }
 
-// UpdateShareLinkRequest changes a file share link. ExpiresAt is the link's
-// full expiry, so an omitted value makes the link never expire. Password sets
-// a new password, ClearPassword removes the current one, and sending neither
-// keeps the current password. Setting both is rejected.
+// UpdateShareLinkRequest changes a file share link. ExpiresAt and MaxDownloads
+// are the link's full values, so omitting either removes the limit (the link
+// never expires, or has no download cap). Password sets a new password,
+// ClearPassword removes the current one, and sending neither keeps the current
+// password. Setting both is rejected.
 type UpdateShareLinkRequest struct {
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	MaxDownloads  int64      `json:"max_downloads,omitempty" binding:"min=0"`
 	Password      string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
 	ClearPassword bool       `json:"clear_password"`
 }

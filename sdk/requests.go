@@ -104,6 +104,16 @@ type CreateShareLinkRequest struct {
 	Password     string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
 }
 
+// UpdateShareLinkRequest changes a file share link. ExpiresAt is the link's
+// full expiry, so an omitted value makes the link never expire. Password sets
+// a new password, ClearPassword removes the current one, and sending neither
+// keeps the current password. Setting both is rejected.
+type UpdateShareLinkRequest struct {
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	Password      string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
+	ClearPassword bool       `json:"clear_password"`
+}
+
 // CreateUserShareRequest shares a file or folder with another user, found by
 // email. Role is "viewer" (list, preview, download) or "editor" (also upload,
 // create, rename, and trash or move things inside a shared folder). Sharing

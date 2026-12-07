@@ -341,6 +341,7 @@ func (s *Server) SetupRoutes() {
 	secureFileShare.GET("/file/:fileID/shares", s.ListFileShares)
 	secureFileShare.GET("/shares", s.ListUserShares)
 	secureFileShare.GET("/shares/expired", s.ListExpiredUserShares)
+	secureFileShare.PATCH("/share/:token", s.UpdateShareLink)
 	secureFileShare.DELETE("/share/:token", s.RevokeShareLink)
 
 	secureFolderShare := securedRouterV1.Group("")

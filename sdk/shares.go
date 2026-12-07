@@ -13,6 +13,12 @@ func (c *Client) CreateShareLink(h http.Header, fileID string, req CreateShareLi
 	return out, err
 }
 
+// UpdateShareLink changes a file share link's expiry and password. See
+// UpdateShareLinkRequest for how each field is applied.
+func (c *Client) UpdateShareLink(h http.Header, token string, req UpdateShareLinkRequest) error {
+	return c.request(h, http.MethodPatch, fmt.Sprintf("/v1/share/%s", token), req, nil)
+}
+
 // GetShareLinkMeta fetches metadata about a shared file (name, size, mime
 // type) without downloading it. Public endpoint.
 func (c *Client) GetShareLinkMeta(h http.Header, token string) (V1ShareLinkMetaResponse, error) {

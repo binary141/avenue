@@ -3,6 +3,7 @@ package apitests
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"avenue/backend/sdk"
 )
@@ -176,4 +177,94 @@ func TestFileLinkPasswordLengthValidated(t *testing.T) {
 	_, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{Password: "abc"})
 	skipIfSharingDisabled(t, "file sharing", err)
 	wantStatus(t, "password shorter than the minimum", err, http.StatusBadRequest)
+}
+
+func TestFileLinkEditExpiryAndPassword(t *testing.T) {
+	t.Parallel()
+	client, a, b, _ := sharedUsers(t)
+	alice, bob := a.h, b.h
+
+	const (
+		content   = "editable link content"
+		password  = "first-pass"
+		password2 = "second-pass"
+	)
+	file := mustUploadChunked(t, client, alice, uniqueName("edit")+".txt", content, "")
+
+	link, err := client.CreateShareLink(alice, file.UUID, sdk.CreateShareLinkRequest{})
+	skipIfSharingDisabled(t, "file sharing", err)
+	if err != nil {
+		t.Fatalf("CreateShareLink: %v", err)
+	}
+
+	// Adding a password and an expiry: the link now refuses anonymous callers.
+	expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	err = client.UpdateShareLink(alice, link.Token, sdk.UpdateShareLinkRequest{ExpiresAt: &expires, Password: password})
+	if err != nil {
+		t.Fatalf("UpdateShareLink add password: %v", err)
+	}
+	_, err = client.GetShareLinkMeta(anon, link.Token)
+	wantStatus(t, "meta after adding password", err, http.StatusForbidden)
+	if _, err := client.GetShareLinkMeta(passwordHeader(password), link.Token); err != nil {
+		t.Fatalf("meta with new password: %v", err)
+	}
+
+	// Omitting the password keeps it, and the expiry is applied as sent.
+	err = client.UpdateShareLink(alice, link.Token, sdk.UpdateShareLinkRequest{ExpiresAt: &expires})
+	if err != nil {
+		t.Fatalf("UpdateShareLink keep password: %v", err)
+	}
+	links, err := client.ListFileShares(alice, file.UUID)
+	if err != nil {
+		t.Fatalf("ListFileShares: %v", err)
+	}
+	got := findShare(t, links, link.Token)
+	if !got.HasPassword {
+		t.Errorf("HasPassword = false after update without password, want true")
+	}
+	if got.ExpiresAt == nil || !got.ExpiresAt.Equal(expires) {
+		t.Errorf("ExpiresAt = %v, want %v", got.ExpiresAt, expires)
+	}
+
+	// Replacing the password: the old one stops working.
+	err = client.UpdateShareLink(alice, link.Token, sdk.UpdateShareLinkRequest{Password: password2})
+	if err != nil {
+		t.Fatalf("UpdateShareLink replace password: %v", err)
+	}
+	_, err = client.GetShareLinkMeta(passwordHeader(password), link.Token)
+	wantStatus(t, "old password after replace", err, http.StatusForbidden)
+	if _, err := client.GetShareLinkMeta(passwordHeader(password2), link.Token); err != nil {
+		t.Fatalf("meta with replaced password: %v", err)
+	}
+
+	// Removing the password and clearing the expiry (omitted means never).
+	err = client.UpdateShareLink(alice, link.Token, sdk.UpdateShareLinkRequest{ClearPassword: true})
+	if err != nil {
+		t.Fatalf("UpdateShareLink clear password: %v", err)
+	}
+	if _, err := client.GetShareLinkMeta(anon, link.Token); err != nil {
+		t.Fatalf("meta after clearing password: %v", err)
+	}
+	links, err = client.ListFileShares(alice, file.UUID)
+	if err != nil {
+		t.Fatalf("ListFileShares: %v", err)
+	}
+	got = findShare(t, links, link.Token)
+	if got.HasPassword {
+		t.Errorf("HasPassword = true after clear, want false")
+	}
+	if got.ExpiresAt != nil {
+		t.Errorf("ExpiresAt = %v after omitting it, want nil", got.ExpiresAt)
+	}
+
+	// Invalid edits are rejected and change nothing.
+	err = client.UpdateShareLink(alice, link.Token, sdk.UpdateShareLinkRequest{Password: password, ClearPassword: true})
+	wantStatus(t, "password and clear together", err, http.StatusBadRequest)
+	past := time.Now().Add(-time.Hour)
+	err = client.UpdateShareLink(alice, link.Token, sdk.UpdateShareLinkRequest{ExpiresAt: &past})
+	wantStatus(t, "expiry in the past", err, http.StatusBadRequest)
+
+	// Only the creator may edit the link.
+	err = client.UpdateShareLink(bob, link.Token, sdk.UpdateShareLinkRequest{ClearPassword: true})
+	wantStatus(t, "edit by another user", err, http.StatusNotFound)
 }

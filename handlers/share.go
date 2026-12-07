@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -15,7 +16,52 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/afero"
+	"golang.org/x/crypto/bcrypt"
 )
+
+var (
+	errSharePasswordRequired    = errors.New("this share link is password protected")
+	errSharePasswordIncorrect   = errors.New("incorrect share link password")
+	errSharePasswordRateLimited = errors.New("too many password attempts for this share link, try again later")
+)
+
+// checkSharePassword reports whether password opens a link whose stored hash
+// is hash. An empty hash means the link has no password. Each attempt counts
+// against the link's rate limit, and a match clears the count.
+func checkSharePassword(token, hash, password string) error {
+	if hash == "" {
+		return nil
+	}
+	if password == "" {
+		return errSharePasswordRequired
+	}
+	if !sharePasswordLimiter.allow(token) {
+		return errSharePasswordRateLimited
+	}
+	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		return errSharePasswordIncorrect
+	}
+	if err != nil {
+		return fmt.Errorf("compare share link password: %w", err)
+	}
+	sharePasswordLimiter.reset(token)
+	return nil
+}
+
+// sharePasswordStatus maps a checkSharePassword error to an HTTP status. A
+// missing or wrong password is 403 rather than 401, since 401 means the caller
+// must log in, which the frontend acts on.
+func sharePasswordStatus(err error) int {
+	switch {
+	case errors.Is(err, errSharePasswordRateLimited):
+		return http.StatusTooManyRequests
+	case errors.Is(err, errSharePasswordRequired), errors.Is(err, errSharePasswordIncorrect):
+		return http.StatusForbidden
+	default:
+		return http.StatusInternalServerError
+	}
+}
 
 func (s *Server) CreateShareLink(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
@@ -41,7 +87,17 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		return
 	}
 
-	link, err := db.CreateShareLink(fileID, userID, req.ExpiresAt, req.RequireLogin)
+	var passwordHash string
+	if req.Password != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", fmt.Errorf("hash share link password: %w", err))
+			return
+		}
+		passwordHash = string(hash)
+	}
+
+	link, err := db.CreateShareLink(fileID, userID, req.ExpiresAt, req.RequireLogin, passwordHash)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
@@ -65,6 +121,16 @@ func (s *Server) GetShareLinkMeta(c *gin.Context) {
 
 	if link.RequireLogin && !s.isAuthenticated(c) {
 		respond(c, http.StatusUnauthorized, "authentication required", nil)
+		return
+	}
+
+	hash, err := db.GetShareLinkPasswordHash(token)
+	if err != nil {
+		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		return
+	}
+	if err := checkSharePassword(token, hash, c.GetHeader(sdk.ShareLinkHeaderPassword)); err != nil {
+		respond(c, sharePasswordStatus(err), "", err)
 		return
 	}
 
@@ -169,6 +235,16 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 		return
 	}
 
+	hash, err := db.GetShareLinkPasswordHash(token)
+	if err != nil {
+		respond(c, http.StatusNotFound, "share link not found or expired", nil)
+		return
+	}
+	if err := checkSharePassword(token, hash, c.GetHeader(sdk.ShareLinkHeaderPassword)); err != nil {
+		respond(c, sharePasswordStatus(err), "", err)
+		return
+	}
+
 	file, err := db.GetFileByIDPublic(link.FileID)
 	if err != nil {
 		respond(c, http.StatusNotFound, "file not found", nil)
@@ -188,6 +264,9 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 	defer func() {
 		_ = fileData.Close()
 	}()
+
+	// Counted once the file is open, so a missing blob isn't counted as a download.
+	db.RecordShareLinkDownload(token)
 
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))

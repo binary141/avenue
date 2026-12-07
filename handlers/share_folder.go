@@ -47,6 +47,13 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 		return
 	}
 
+	// Folder links don't store a password yet, so refuse rather than create a
+	// link the caller believes is protected.
+	if req.Password != "" {
+		respond(c, http.StatusBadRequest, "", errors.New("passwords are only supported on file share links"))
+		return
+	}
+
 	link, err := db.CreateShareFolderLink(folderID, userID, req.ExpiresAt, req.RequireLogin, req.AllowUpload, req.MaxFileSize)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "", err)

@@ -21,6 +21,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 **Share**
 - Share a file or folder with specific users. Their access can be changed or revoked later, and a "Shared with me" view lists what others have shared with you.
 - Create public share links for files and folders, with the ability to list and revoke them. Public link sharing is off by default and is enabled per deployment.
+- Protect a file link with a password (4–128 characters). Each file link shows how many downloads it has had. Folder links don't support passwords yet.
 
 **Accounts and security**
 - Sign in with email and password, and manage active sessions (view them and sign out of individual or all other sessions).

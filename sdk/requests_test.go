@@ -77,6 +77,10 @@ func TestRequestBindingTags(t *testing.T) {
 
 		{name: "share link ok", req: &CreateShareLinkRequest{MaxFileSize: 10}},
 		{name: "share link negative max file size", req: &CreateShareLinkRequest{MaxFileSize: -1}, wantErr: true},
+		{name: "share link without password", req: &CreateShareLinkRequest{}},
+		{name: "share link with minimum password", req: &CreateShareLinkRequest{Password: "abcd"}},
+		{name: "share link password too short", req: &CreateShareLinkRequest{Password: "abc"}, wantErr: true},
+		{name: "share link password too long", req: &CreateShareLinkRequest{Password: long(129)}, wantErr: true},
 
 		{name: "user share viewer", req: &CreateUserShareRequest{Email: "a@b.c", Role: UserShareRoleViewer}},
 		{name: "user share editor", req: &CreateUserShareRequest{Email: "a@b.c", Role: UserShareRoleEditor}},

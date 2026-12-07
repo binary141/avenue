@@ -39,7 +39,9 @@ func utcOrNil(t *time.Time) *time.Time {
 	return &utc
 }
 
-func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogin bool) (sdk.ShareLink, error) {
+// CreateShareLink stores a new file link. passwordHash is the bcrypt hash of
+// the link password, or empty for a link without one.
+func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogin bool, passwordHash string) (sdk.ShareLink, error) {
 	var link sdk.ShareLink
 
 	token, err := generateToken()
@@ -49,15 +51,17 @@ func CreateShareLink(fileID, createdBy string, expiresAt *time.Time, requireLogi
 
 	err = DB.QueryRow(`
 		WITH ins AS (
-			INSERT INTO share_links (token, file_id, created_by, expires_at, require_login)
-			VALUES ($1, (SELECT id FROM files WHERE uuid=$2), $3::BIGINT, $4, $5)
-			RETURNING id, token, file_id, created_by, expires_at, created_at, require_login
+			INSERT INTO share_links (token, file_id, created_by, expires_at, require_login, password_hash)
+			VALUES ($1, (SELECT id FROM files WHERE uuid=$2), $3::BIGINT, $4, $5, NULLIF($6::TEXT, ''))
+			RETURNING id, token, file_id, created_by, expires_at, created_at, require_login, password_hash, download_count
 		)
-		SELECT ins.id, ins.token, f.uuid, ins.created_by, ins.expires_at, ins.created_at, ins.require_login
+		SELECT ins.id, ins.token, f.uuid, ins.created_by, ins.expires_at, ins.created_at, ins.require_login,
+		       ins.password_hash IS NOT NULL, ins.download_count
 		FROM ins
 		JOIN files f ON f.id = ins.file_id
-	`, token, fileID, createdBy, utcOrNil(expiresAt), requireLogin).Scan(
+	`, token, fileID, createdBy, utcOrNil(expiresAt), requireLogin, passwordHash).Scan(
 		&link.ID, &link.Token, &link.FileID, &link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin,
+		&link.HasPassword, &link.DownloadCount,
 	)
 	if err != nil {
 		return link, fmt.Errorf("unable to create share link (fileID '%s', createdBy '%s'): %w", fileID, createdBy, err)
@@ -74,17 +78,47 @@ func touchShareLink(token string) {
 	}
 }
 
+// RecordShareLinkDownload counts a download that is about to stream. Like
+// touchShareLink, a failure is only logged so it can't fail the download.
+func RecordShareLinkDownload(token string) {
+	if _, err := DB.Exec(`
+		UPDATE share_links SET download_count = download_count + 1, last_accessed = now() WHERE token = $1
+	`, token); err != nil {
+		logger.Errorf("unable to record download on share link: %v", err)
+	}
+}
+
+// GetShareLinkPasswordHash returns the bcrypt hash of a live link's password,
+// or an empty string when the link has none. Returns sql.ErrNoRows if the
+// link doesn't exist or has expired.
+func GetShareLinkPasswordHash(token string) (string, error) {
+	var hash string
+
+	err := DB.QueryRow(`
+		SELECT COALESCE(password_hash, '')
+		FROM share_links
+		WHERE token = $1
+		  AND COALESCE(expires_at, 'infinity') > now()
+	`, token).Scan(&hash)
+	if err != nil {
+		return "", sql.ErrNoRows
+	}
+
+	return hash, nil
+}
+
 func GetShareLink(token string) (sdk.ShareLink, error) {
 	var link sdk.ShareLink
 
 	err := DB.QueryRow(`
-		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed, sl.password_hash IS NOT NULL, sl.download_count
 		FROM share_links sl
 		JOIN files f ON f.id = sl.file_id AND f.deleted_at IS NULL
 		WHERE sl.token = $1
 		  AND COALESCE(sl.expires_at, 'infinity') > now()
 	`, token).Scan(
 		&link.ID, &link.Token, &link.FileID, &link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.LastAccessed,
+		&link.HasPassword, &link.DownloadCount,
 	)
 	if err != nil {
 		return link, sql.ErrNoRows
@@ -99,7 +133,7 @@ func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
 	var links []sdk.ShareLink
 
 	rows, err := DB.Query(`
-		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+		SELECT sl.id, sl.token, f.uuid, sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed, sl.password_hash IS NOT NULL, sl.download_count
 		FROM share_links sl
 		JOIN files f ON f.id = sl.file_id
 		WHERE f.uuid = $1 AND sl.created_by = $2::BIGINT
@@ -113,7 +147,7 @@ func ListSharesByFile(fileID, createdBy string) ([]sdk.ShareLink, error) {
 
 	for rows.Next() {
 		var l sdk.ShareLink
-		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
+		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed, &l.HasPassword, &l.DownloadCount); err != nil {
 			return nil, fmt.Errorf("unable to list shares by file: %w", err)
 		}
 		links = append(links, l)
@@ -126,7 +160,7 @@ func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
 	var links []sdk.ShareLinkWithFileName
 
 	rows, err := DB.Query(`
-		SELECT sl.id, sl.token, COALESCE(f.uuid, ''), COALESCE(f.name, ''), sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+		SELECT sl.id, sl.token, COALESCE(f.uuid, ''), COALESCE(f.name, ''), sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed, sl.password_hash IS NOT NULL, sl.download_count
 		FROM share_links sl
 		LEFT JOIN files f ON f.id = sl.file_id
 		WHERE sl.created_by = $1::BIGINT
@@ -140,7 +174,7 @@ func ListSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, error) {
 
 	for rows.Next() {
 		var l sdk.ShareLinkWithFileName
-		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
+		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed, &l.HasPassword, &l.DownloadCount); err != nil {
 			return nil, fmt.Errorf("unable to list shares by user: %w", err)
 		}
 		links = append(links, l)
@@ -153,7 +187,7 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 	var links []sdk.ShareLinkWithFileName
 
 	rows, err := DB.Query(`
-		SELECT sl.id, sl.token, COALESCE(f.uuid, ''), COALESCE(f.name, ''), sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed
+		SELECT sl.id, sl.token, COALESCE(f.uuid, ''), COALESCE(f.name, ''), sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.last_accessed, sl.password_hash IS NOT NULL, sl.download_count
 		FROM share_links sl
 		LEFT JOIN files f ON f.id = sl.file_id
 		WHERE sl.created_by = $1::BIGINT
@@ -167,7 +201,7 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 
 	for rows.Next() {
 		var l sdk.ShareLinkWithFileName
-		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed); err != nil {
+		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.FileName, &l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.LastAccessed, &l.HasPassword, &l.DownloadCount); err != nil {
 			return nil, fmt.Errorf("unable to list expired shares by user: %w", err)
 		}
 		links = append(links, l)

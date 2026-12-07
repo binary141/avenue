@@ -24,6 +24,13 @@ const (
 
 	forgotPasswordEmailMaxAttempts = 3
 	forgotPasswordEmailWindow      = time.Hour
+
+	// sharePasswordMaxAttempts is per link, not per client IP: link tokens are
+	// 32 random characters, so guessing the token is not a practical route, but
+	// a password guessed through the public endpoint is. A correct password
+	// clears the link's count, as a successful login does.
+	sharePasswordMaxAttempts = 10
+	sharePasswordWindow      = 15 * time.Minute
 )
 
 // Separate IP and per-account limiters: the IP limiter slows down a single
@@ -35,6 +42,8 @@ var (
 
 	forgotPasswordIPLimiter    = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_IP_MAX_ATTEMPTS", forgotPasswordIPMaxAttempts), forgotPasswordIPWindow)
 	forgotPasswordEmailLimiter = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_EMAIL_MAX_ATTEMPTS", forgotPasswordEmailMaxAttempts), forgotPasswordEmailWindow)
+
+	sharePasswordLimiter = newSlidingWindowLimiter(sharePasswordMaxAttempts, sharePasswordWindow)
 )
 
 // limiterMaxAttempts reads a limiter's max attempts from the env var key.

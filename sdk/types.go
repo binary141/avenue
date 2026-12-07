@@ -69,27 +69,33 @@ type User struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// ShareLink is a file share link as listed to its creator. The password itself
+// is never included, only whether one is set.
 type ShareLink struct {
-	ID           int64      `json:"id"`
-	Token        string     `json:"token"`
-	FileID       string     `json:"file_id"`
-	CreatedBy    int64      `json:"created_by"`
-	ExpiresAt    *time.Time `json:"expires_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	RequireLogin bool       `json:"require_login"`
-	LastAccessed *time.Time `json:"last_accessed"`
+	ID            int64      `json:"id"`
+	Token         string     `json:"token"`
+	FileID        string     `json:"file_id"`
+	CreatedBy     int64      `json:"created_by"`
+	ExpiresAt     *time.Time `json:"expires_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	RequireLogin  bool       `json:"require_login"`
+	LastAccessed  *time.Time `json:"last_accessed"`
+	HasPassword   bool       `json:"has_password"`
+	DownloadCount int64      `json:"download_count"`
 }
 
 type ShareLinkWithFileName struct {
-	ID           int64      `json:"id"`
-	Token        string     `json:"token"`
-	FileID       string     `json:"file_id"`
-	FileName     string     `json:"file_name"`
-	CreatedBy    int64      `json:"created_by"`
-	ExpiresAt    *time.Time `json:"expires_at"`
-	CreatedAt    time.Time  `json:"created_at"`
-	RequireLogin bool       `json:"require_login"`
-	LastAccessed *time.Time `json:"last_accessed"`
+	ID            int64      `json:"id"`
+	Token         string     `json:"token"`
+	FileID        string     `json:"file_id"`
+	FileName      string     `json:"file_name"`
+	CreatedBy     int64      `json:"created_by"`
+	ExpiresAt     *time.Time `json:"expires_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	RequireLogin  bool       `json:"require_login"`
+	LastAccessed  *time.Time `json:"last_accessed"`
+	HasPassword   bool       `json:"has_password"`
+	DownloadCount int64      `json:"download_count"`
 }
 
 type ShareFolderLink struct {

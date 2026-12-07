@@ -56,6 +56,7 @@
           <div class="flex-1 min-w-0">
             <p class="font-medium text-sm truncate">
               {{ share.file_name || '(deleted file)' }}
+              <span v-if="share.has_password" title="Password protected">🔒</span>
             </p>
             <p class="font-mono text-xs truncate" style="color: var(--text-secondary);">
               {{ shareLinkURL(share.token) }}
@@ -66,6 +67,7 @@
             <p>Created {{ formatDate(share.created_at) }}</p>
             <p>{{ share.expires_at ? 'Expires ' + formatDate(share.expires_at) : 'Never expires' }}</p>
             <p>{{ share.last_accessed ? 'Last accessed ' + formatDate(share.last_accessed) : 'Never accessed' }}</p>
+            <p>{{ share.download_count }} {{ share.download_count === 1 ? 'download' : 'downloads' }}</p>
           </div>
 
           <AppButton
@@ -217,6 +219,8 @@ interface ShareWithFile {
   created_at: string;
   last_accessed: string | null;
   require_login: boolean;
+  has_password: boolean;
+  download_count: number;
 }
 
 interface FolderShareLink {

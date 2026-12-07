@@ -89,11 +89,19 @@ type DownloadFilesZipRequest struct {
 // MaxZipDownloadIDs caps how many files or folders one zip download may name.
 const MaxZipDownloadIDs = 500
 
+// ShareLinkHeaderPassword is the request header that carries a share link's
+// password to the public share endpoints. A header rather than a query
+// parameter keeps the password out of URLs, logs, and browser history.
+const ShareLinkHeaderPassword = "X-Share-Password"
+
+// CreateShareLinkRequest creates a public link. Password is supported for file
+// links only; folder links reject it. An empty password means no password.
 type CreateShareLinkRequest struct {
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	RequireLogin bool       `json:"require_login"`
 	AllowUpload  bool       `json:"allow_upload"`
 	MaxFileSize  int64      `json:"max_file_size" binding:"min=0"`
+	Password     string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
 }
 
 // CreateUserShareRequest shares a file or folder with another user, found by

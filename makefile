@@ -30,11 +30,5 @@ build-ui:
 build-image: build-ui
 	docker build --target final -t binary141/avenue:latest .
 
-reshard-blobs:
-	go run ./cmd/reshard-blobs
-
-reshard-blobs-dry-run:
-	go run ./cmd/reshard-blobs -dry-run
-
 deadcode:
 	deadcode -filter="'$(go list ./... | grep -v "sdk" | tr '\n' '|')'" ./..

@@ -15,7 +15,6 @@ A Go (gin) backend with a Vue 3 + TypeScript frontend, deployed with Docker. The
 - `make build-api-prod` - Build the Go API binary with the `prod` tag (embeds the built frontend)
 - `make build-ui` - Build the frontend
 - `make build-image` - Build the frontend, then the production Docker image (`binary141/avenue:latest`)
-- `make reshard-blobs` / `make reshard-blobs-dry-run` - Run `cmd/reshard-blobs` to re-lay out stored blobs under `UPLOAD_DIR` (dry run only reports)
 
 ## Environment Variables
 Defaults below are the ones in code. `README.md` has the full table with descriptions.
@@ -53,7 +52,6 @@ Go module `avenue/backend`, rooted at the repository root:
 - `sweeper/` - Background workers (trash, sessions, upload sessions)
 - `email/` - Outbound email (AWS SES)
 - `logger/` - slog-based logger
-- `cmd/reshard-blobs/` - Maintenance CLI for re-sharding stored blobs
 - `src/`, `public/`, `index.html`, `vite.config.ts` - Vue 3 frontend (Vite)
 - `api-tests/` - Integration tests for backend API
 - `docker-compose.yml`, `Dockerfile`, `Dockerfile.local` - Dev/prod environments (`Dockerfile.local` has the `live-dev` hot-reload stage)

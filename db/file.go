@@ -13,16 +13,6 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// FileBlobRef is the minimal info needed to locate and reshard a file's blob
-// on disk. Used by blob-storage maintenance tasks (see cmd/reshard-blobs)
-// rather than normal request handling.
-type FileBlobRef struct {
-	UUID      string
-	CreatedBy int64
-	FileSize  int64
-	Checksum  string
-}
-
 // nextAvailableFileName returns name unchanged if no non-deleted sibling in
 // parentID has the same (name, extension), otherwise appends " (N)" using the
 // lowest N not already taken by a sibling — the same scheme desktop file
@@ -483,38 +473,6 @@ func UpdateFile(f sdk.File, userID string) error {
 		return fmt.Errorf("unable to update file (userID '%s'): %w", userID, err)
 	} else if n == 0 {
 		return sql.ErrNoRows
-	}
-	return nil
-}
-
-// ListAllFileBlobRefs returns every file row, including trashed ones whose
-// blob hasn't been purged yet, for blob-storage maintenance tasks.
-func ListAllFileBlobRefs() ([]FileBlobRef, error) {
-	rows, err := DB.Query(`SELECT uuid, created_by, file_size, checksum FROM files`)
-	if err != nil {
-		return nil, fmt.Errorf("unable to list all file blob refs: %w", err)
-	}
-	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
-
-	var refs []FileBlobRef
-	for rows.Next() {
-		var ref FileBlobRef
-		var checksum sql.NullString
-		if err := rows.Scan(&ref.UUID, &ref.CreatedBy, &ref.FileSize, &checksum); err != nil {
-			return nil, fmt.Errorf("unable to list all file blob refs: %w", err)
-		}
-		ref.Checksum = checksum.String
-		refs = append(refs, ref)
-	}
-	return refs, rows.Err()
-}
-
-// SetFileChecksum backfills the checksum for a single file by uuid. Used by
-// blob-storage maintenance tasks.
-func SetFileChecksum(uuid, checksum string) error {
-	_, err := DB.Exec(`UPDATE files SET checksum=$2 WHERE uuid=$1`, uuid, checksum)
-	if err != nil {
-		return fmt.Errorf("unable to set file checksum (uuid '%s', checksum '%s'): %w", uuid, checksum, err)
 	}
 	return nil
 }

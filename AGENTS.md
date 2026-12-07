@@ -38,6 +38,7 @@ Defaults below are the ones in code. `README.md` has the full table with descrip
 - `SES_FROM`, `AWS_REGION` (plus standard AWS credentials) - Outbound email via SES; `SES_FROM` is required to send
 - `GLOBAL_EMAIL_TO` - Overrides the `To` address of every outbound email (staging aid)
 - `TRASH_RETENTION` (`720h`), `TRASH_SWEEP_INTERVAL` (`5m`), `SESSION_SWEEP_INTERVAL` (`1h`), `UPLOAD_SESSION_RETENTION` (`48h`), `UPLOAD_SESSION_SWEEP_INTERVAL` (`1h`) - Sweeper settings (Go durations)
+- `AUDIT_RETENTION_DAYS` - Days to keep audit events (positive whole number). Unset keeps them indefinitely
 
 ### Frontend
 - `VITE_APP_API_URL` - API URL (default: http://localhost:8080/)

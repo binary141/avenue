@@ -23,6 +23,7 @@ type UserUpdate struct {
 	LastName  *string
 	IsAdmin   *bool
 	Quota     *int64
+	CanLogin  *bool
 }
 
 // pgUniqueViolation is the SQLSTATE Postgres reports for a unique constraint
@@ -125,10 +126,11 @@ func UpdateUser(id int64, update UserUpdate) (sdk.User, error) {
 		    last_name  = CASE WHEN $4::text IS NULL THEN last_name ELSE NULLIF($4::text, '') END,
 		    is_admin   = COALESCE($5::boolean, is_admin),
 		    quota      = COALESCE($6::bigint, quota),
+		    can_login  = COALESCE($7::boolean, can_login),
 		    updated_at = now()
 		WHERE id=$1 AND deleted_at IS NULL
 		RETURNING `+userColumns,
-		id, update.Email, update.FirstName, update.LastName, update.IsAdmin, update.Quota,
+		id, update.Email, update.FirstName, update.LastName, update.IsAdmin, update.Quota, update.CanLogin,
 	))
 	if err != nil {
 		return u, fmt.Errorf("unable to update user (id '%d'): %w", id, wrapEmailTaken(err))
@@ -136,10 +138,12 @@ func UpdateUser(id int64, update UserUpdate) (sdk.User, error) {
 	return u, nil
 }
 
+// HasOtherAdmins reports whether another admin who can sign in exists. A
+// disabled admin can't act, so it doesn't count as one to fall back on.
 func HasOtherAdmins(user sdk.User) (bool, error) {
 	var exists bool
 	err := DB.QueryRow(
-		`SELECT EXISTS(SELECT 1 FROM users WHERE is_admin=true AND id <> $1 AND deleted_at IS NULL)`,
+		`SELECT EXISTS(SELECT 1 FROM users WHERE is_admin=true AND can_login=true AND id <> $1 AND deleted_at IS NULL)`,
 		user.ID,
 	).Scan(&exists)
 	if err != nil {

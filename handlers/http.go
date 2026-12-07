@@ -227,7 +227,10 @@ func (s *Server) checkSession(c *gin.Context, allowQueryToken bool) {
 		return
 	}
 
-	if _, err := db.GetUserByID(session.UserId); err != nil {
+	// A disabled account is refused here too, so its existing sessions stop
+	// working on their next request.
+	user, err := db.GetUserByID(session.UserId)
+	if err != nil || !user.CanLogin {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}

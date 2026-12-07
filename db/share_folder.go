@@ -189,19 +189,35 @@ func ListExpiredShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, err
 	return links, rows.Err()
 }
 
-// UpdateShareFolderLink sets a folder link's expiry to expiresAt (NULL means
-// never). The password is replaced by passwordHash when it is non-empty,
-// removed when clearPassword is set, and otherwise left as it is. Returns
+// ShareFolderLinkUpdate is what UpdateShareFolderLink changes. A nil pointer
+// leaves that column as it is.
+type ShareFolderLinkUpdate struct {
+	// ExpiresAt is the new expiry, or nil for never.
+	ExpiresAt *time.Time
+	// PasswordHash replaces the password when it is non-empty.
+	PasswordHash string
+	// ClearPassword removes the password. It wins over PasswordHash.
+	ClearPassword bool
+	RequireLogin  *bool
+	AllowUpload   *bool
+	MaxFileSize   *int64
+}
+
+// UpdateShareFolderLink applies u to a folder link createdBy made. Returns
 // sql.ErrNoRows if createdBy didn't create the link. Expired links are matched
 // too, so the owner can extend one.
-func UpdateShareFolderLink(token, createdBy string, expiresAt *time.Time, passwordHash string, clearPassword bool) error {
+func UpdateShareFolderLink(token, createdBy string, u ShareFolderLinkUpdate) error {
 	res, err := DB.Exec(`
 		UPDATE share_folder_links
 		SET expires_at = $3,
 		    password_hash = CASE WHEN $4::BOOLEAN THEN NULL
-		                         ELSE COALESCE(NULLIF($5::TEXT, ''), password_hash) END
+		                         ELSE COALESCE(NULLIF($5::TEXT, ''), password_hash) END,
+		    require_login = COALESCE($6::BOOLEAN, require_login),
+		    allow_upload = COALESCE($7::BOOLEAN, allow_upload),
+		    max_file_size = COALESCE($8::BIGINT, max_file_size)
 		WHERE token = $1 AND created_by = $2::BIGINT
-	`, token, createdBy, utcOrNil(expiresAt), clearPassword, passwordHash)
+	`, token, createdBy, utcOrNil(u.ExpiresAt), u.ClearPassword, u.PasswordHash,
+		u.RequireLogin, u.AllowUpload, u.MaxFileSize)
 	if err := requireRowsAffected(res, err); err != nil {
 		return fmt.Errorf("unable to update share folder link (createdBy '%s'): %w", createdBy, err)
 	}

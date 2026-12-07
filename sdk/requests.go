@@ -125,10 +125,18 @@ type UpdateShareLinkRequest struct {
 // link's full value, so omitting it removes the expiry. Password, ClearPassword
 // and sending neither work as they do for UpdateShareLinkRequest. Folder links
 // have no download limit, so MaxDownloads isn't accepted.
+//
+// RequireLogin, AllowUpload and MaxFileSize are optional: omitting one keeps
+// the link's current value. They are pointers so that an omitted field isn't
+// read as false or 0, which would silently turn uploads off. MaxFileSize of 0
+// means the server default.
 type UpdateShareFolderLinkRequest struct {
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	Password      string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
 	ClearPassword bool       `json:"clear_password"`
+	RequireLogin  *bool      `json:"require_login,omitempty"`
+	AllowUpload   *bool      `json:"allow_upload,omitempty"`
+	MaxFileSize   *int64     `json:"max_file_size,omitempty" binding:"omitempty,min=0"`
 }
 
 // CreateUserShareRequest shares a file or folder with another user, found by

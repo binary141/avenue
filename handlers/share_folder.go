@@ -67,8 +67,9 @@ func (s *Server) CreateFolderShareLink(c *gin.Context) {
 }
 
 // UpdateFolderShareLink — PATCH /v1/share/folder/:token
-// Sets a folder link's expiry and password. The body is required because an
-// empty one would otherwise clear the expiry by accident.
+// Sets a folder link's expiry, password, login requirement, upload permission,
+// and upload size cap. The body is required because an empty one would
+// otherwise clear the expiry by accident.
 func (s *Server) UpdateFolderShareLink(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
@@ -98,7 +99,15 @@ func (s *Server) UpdateFolderShareLink(c *gin.Context) {
 		return
 	}
 
-	if err := db.UpdateShareFolderLink(c.Param("token"), userID, req.ExpiresAt, passwordHash, req.ClearPassword); err != nil {
+	update := db.ShareFolderLinkUpdate{
+		ExpiresAt:     req.ExpiresAt,
+		PasswordHash:  passwordHash,
+		ClearPassword: req.ClearPassword,
+		RequireLogin:  req.RequireLogin,
+		AllowUpload:   req.AllowUpload,
+		MaxFileSize:   req.MaxFileSize,
+	}
+	if err := db.UpdateShareFolderLink(c.Param("token"), userID, update); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(c, http.StatusNotFound, "share link not found", nil)
 			return

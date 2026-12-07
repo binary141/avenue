@@ -238,6 +238,23 @@
           <input id="editMaxDownloads" v-model="editMaxDownloads" type="number" min="1" step="1" class="w-full text-sm" />
         </div>
 
+        <template v-if="editingFolderShare">
+          <div class="flex items-center gap-2">
+            <input id="editRequireLogin" v-model="editRequireLogin" type="checkbox" class="rounded" />
+            <label for="editRequireLogin" class="text-sm select-none cursor-pointer">Require login to access</label>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input id="editAllowUpload" v-model="editAllowUpload" type="checkbox" class="rounded" />
+            <label for="editAllowUpload" class="text-sm select-none cursor-pointer">Allow uploads</label>
+          </div>
+
+          <div>
+            <label for="editMaxFileMB" class="block text-xs font-medium mb-1" style="color: var(--text-secondary);">Max file size in MB (leave blank for the server default)</label>
+            <input id="editMaxFileMB" v-model="editMaxFileMB" type="number" min="1" step="1" class="w-full text-sm" />
+          </div>
+        </template>
+
         <div class="flex items-center gap-2">
           <input id="editProtected" v-model="editProtected" type="checkbox" class="rounded" />
           <label for="editProtected" class="text-sm select-none cursor-pointer">Password protected</label>
@@ -299,6 +316,8 @@ interface FolderShareLink {
   created_at: string;
   last_accessed: string | null;
   require_login: boolean;
+  allow_upload: boolean;
+  max_file_size: number;
   has_password: boolean;
 }
 
@@ -320,6 +339,10 @@ const editExpiresAt = ref('');
 const editMaxDownloads = ref('');
 const editProtected = ref(false);
 const editPassword = ref('');
+// Folder links only. Blank max size means the server default.
+const editRequireLogin = ref(false);
+const editAllowUpload = ref(false);
+const editMaxFileMB = ref('');
 const editError = ref('');
 const editSaving = ref(false);
 
@@ -340,6 +363,8 @@ const sortedExpiredShares = computed(() => sortByKey(expiredShares.value, s => s
 const sortedExpiredFolderShares = computed(() => sortByKey(expiredFolderShares.value, s => s.folder_name || ''));
 
 const editingLinkName = computed(() => editingShare.value?.file_name ?? editingFolderShare.value?.folder_name ?? '');
+const bytesPerMB = 1024 * 1024;
+
 const editingHasPassword = computed(() => editingShare.value?.has_password ?? editingFolderShare.value?.has_password ?? false);
 
 function shareLinkURL(token: string): string {
@@ -377,6 +402,9 @@ function openFolderEdit(share: FolderShareLink) {
   editExpiresAt.value = toLocalInput(share.expires_at);
   editProtected.value = share.has_password;
   editPassword.value = '';
+  editRequireLogin.value = share.require_login;
+  editAllowUpload.value = share.allow_upload;
+  editMaxFileMB.value = share.max_file_size ? String(share.max_file_size / bytesPerMB) : '';
   editError.value = '';
 }
 
@@ -385,6 +413,7 @@ function closeEdit() {
   editingFolderShare.value = null;
   editMaxDownloads.value = '';
   editPassword.value = '';
+  editMaxFileMB.value = '';
   editError.value = '';
 }
 
@@ -393,6 +422,11 @@ async function saveEdit() {
   const folderShare = editingFolderShare.value;
   const share = fileShare ?? folderShare;
   if (!share) return;
+
+  if (folderShare && editMaxFileMB.value && !(Number(editMaxFileMB.value) > 0)) {
+    editError.value = 'Max file size must be a positive number of MB';
+    return;
+  }
 
   if (editProtected.value && editPassword.value.length > 0 && editPassword.value.length < 4) {
     editError.value = 'Password must be at least 4 characters';
@@ -405,7 +439,15 @@ async function saveEdit() {
 
   // An untouched expiry is sent back as stored, so seconds the input can't
   // show aren't dropped.
-  const body: { expires_at?: string; max_downloads?: number; password?: string; clear_password?: boolean } = {};
+  const body: {
+    expires_at?: string;
+    max_downloads?: number;
+    password?: string;
+    clear_password?: boolean;
+    require_login?: boolean;
+    allow_upload?: boolean;
+    max_file_size?: number;
+  } = {};
   const expiryChanged = editExpiresAt.value !== toLocalInput(share.expires_at);
   if (!expiryChanged && share.expires_at) {
     body.expires_at = share.expires_at;
@@ -421,6 +463,13 @@ async function saveEdit() {
     body.clear_password = true;
   } else if (editProtected.value && editPassword.value) {
     body.password = editPassword.value;
+  }
+  // The folder's access settings are sent in full, so a value the user left
+  // unchanged is simply sent back.
+  if (folderShare) {
+    body.require_login = editRequireLogin.value;
+    body.allow_upload = editAllowUpload.value;
+    body.max_file_size = editMaxFileMB.value ? Math.round(Number(editMaxFileMB.value) * bytesPerMB) : 0;
   }
 
   const url = fileShare ? `v1/share/${share.token}` : `v1/share/folder/${share.token}`;
@@ -443,7 +492,14 @@ async function saveEdit() {
   } else {
     folderShares.value = folderShares.value.map(s =>
       s.token === share.token
-        ? { ...s, expires_at: body.expires_at ?? null, has_password: hasPassword }
+        ? {
+            ...s,
+            expires_at: body.expires_at ?? null,
+            has_password: hasPassword,
+            require_login: body.require_login ?? s.require_login,
+            allow_upload: body.allow_upload ?? s.allow_upload,
+            max_file_size: body.max_file_size ?? s.max_file_size,
+          }
         : s,
     );
   }

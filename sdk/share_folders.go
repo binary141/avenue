@@ -53,6 +53,17 @@ func (c *Client) GetSharedFolderContents(h http.Header, token string) (V1SharedF
 	return out, err
 }
 
+// DownloadSharedFolderZip streams a shared folder as a zip archive. A non-empty
+// folderUUID selects a subfolder within the shared tree; empty means the shared
+// folder itself. The caller must close the returned response body.
+func (c *Client) DownloadSharedFolderZip(h http.Header, token, folderUUID string) (*http.Response, error) {
+	path := fmt.Sprintf("/api/share/folder/%s/zip", token)
+	if folderUUID != "" {
+		path += "?folder=" + url.QueryEscape(folderUUID)
+	}
+	return c.rawRequest(h, http.MethodGet, path, nil, "")
+}
+
 // BrowseSharedSubFolder lists the files and subfolders of a subfolder
 // within a shared folder tree.
 func (c *Client) BrowseSharedSubFolder(h http.Header, token, subFolderUUID string) (V1SharedFolderContentsResponse, error) {

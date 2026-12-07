@@ -318,6 +318,7 @@ func (s *Server) SetupRoutes() {
 	publicFolderShare.GET("/:token", s.GetSharedFolderContents)
 	publicFolderShare.GET("/:token/browse/:subFolderUUID", s.BrowseSharedSubFolder)
 	publicFolderShare.GET("/:token/file/:fileUUID", s.DownloadSharedFolderFile)
+	publicFolderShare.GET("/:token/zip", s.DownloadSharedFolderZip)
 	publicFolderShare.POST("/:token/upload", s.UploadToSharedFolder)
 
 	securedRouterV1 := s.router.Group("/v1")

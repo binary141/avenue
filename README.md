@@ -140,19 +140,6 @@ Email is optional, but password resets and invites require it.
 | `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked upload is kept before cleanup. |
 | `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often unfinished uploads are checked for cleanup. |
 
-## Maintenance
-
-### Re-sharding stored blobs
-
-`cmd/reshard-blobs` is a one-off tool for installations that predate the sharded blob layout. It moves each file from the old `{createdBy}/{uuid}` path under `UPLOAD_DIR` to `{uuid[0:2]}/{uuid[2:4]}/{uuid}`, and backfills the stored checksum for files that don't have one. It is safe to re-run: files already at their sharded path are left in place, and files with a checksum are skipped.
-
-```sh
-make reshard-blobs-dry-run   # report what would change; touches nothing
-make reshard-blobs           # move blobs and update the database
-```
-
-Stop the API before running it without the dry run. The running server expects blobs at their old paths until they're moved.
-
 ## Frontend
 
 The web app is a Vue 3 and TypeScript single-page app built with Vite.

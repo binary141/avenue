@@ -1,0 +1,110 @@
+package audit
+
+import (
+	"context"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The validation tests run without a database: every check they cover
+// happens before the first query, so a nil DB is never touched.
+
+func TestRecordRejectsUnknownType(t *testing.T) {
+	t.Parallel()
+	a := New(nil)
+
+	err := a.Record(context.Background(), Event{Type: EventType("file.explode"), UserID: 1})
+	if err == nil {
+		t.Fatal("Record() with unknown type returned nil error, want error")
+	}
+	if !strings.Contains(err.Error(), "file.explode") {
+		t.Errorf("Record() error = %q, want it to name the bad type", err)
+	}
+}
+
+func TestRecordRejectsEmptyType(t *testing.T) {
+	t.Parallel()
+	err := New(nil).Record(context.Background(), Event{UserID: 1})
+	if err == nil {
+		t.Fatal("Record() with empty type returned nil error, want error")
+	}
+}
+
+func TestListLimit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		limit   int
+		want    int
+		wantErr bool
+	}{
+		{name: "zero uses default", limit: 0, want: DefaultListLimit},
+		{name: "within range", limit: 42, want: 42},
+		{name: "at max", limit: MaxListLimit, want: MaxListLimit},
+		{name: "negative", limit: -1, wantErr: true},
+		{name: "above max", limit: MaxListLimit + 1, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := listLimit(tt.limit)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("listLimit(%d) error = %v, wantErr %v", tt.limit, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("listLimit(%d) = %d, want %d", tt.limit, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestListRejectsBadFilter(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	tests := []struct {
+		name   string
+		filter Filter
+	}{
+		{name: "unknown type", filter: Filter{Type: EventType("nope")}},
+		{name: "to equal from", filter: Filter{From: now, To: now}},
+		{name: "to before from", filter: Filter{From: now, To: now.Add(-time.Hour)}},
+		{name: "limit above max", filter: Filter{Limit: MaxListLimit + 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := New(nil).List(context.Background(), tt.filter); err == nil {
+				t.Fatalf("List(%+v) returned nil error, want error", tt.filter)
+			}
+		})
+	}
+}
+
+// TestEventTypesMatchSeededRows keeps the Go constants and the seed rows in
+// migration 0024 from drifting apart: a constant with no row fails every insert
+// of that type on the foreign key.
+func TestEventTypesMatchSeededRows(t *testing.T) {
+	t.Parallel()
+	migration, err := os.ReadFile("../db/migrations/0024_create_audit_events.sql")
+	if err != nil {
+		t.Fatalf("read audit migration: %v", err)
+	}
+	seeded := regexp.MustCompile(`\('([a-z_.]+)'\)`).FindAllStringSubmatch(string(migration), -1)
+
+	var names []string
+	for _, m := range seeded {
+		names = append(names, m[1])
+	}
+	if len(names) != len(eventTypes) {
+		t.Fatalf("migration seeds %d event types, Go constants define %d", len(names), len(eventTypes))
+	}
+	for _, et := range eventTypes {
+		if !slices.Contains(names, string(et)) {
+			t.Errorf("event type %q has no seed row in migration 0024", et)
+		}
+	}
+}

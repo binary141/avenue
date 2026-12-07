@@ -82,6 +82,7 @@ type ShareLink struct {
 	LastAccessed  *time.Time `json:"last_accessed"`
 	HasPassword   bool       `json:"has_password"`
 	DownloadCount int64      `json:"download_count"`
+	MaxDownloads  int64      `json:"max_downloads"`
 }
 
 type ShareLinkWithFileName struct {
@@ -96,6 +97,7 @@ type ShareLinkWithFileName struct {
 	LastAccessed  *time.Time `json:"last_accessed"`
 	HasPassword   bool       `json:"has_password"`
 	DownloadCount int64      `json:"download_count"`
+	MaxDownloads  int64      `json:"max_downloads"`
 }
 
 type ShareFolderLink struct {

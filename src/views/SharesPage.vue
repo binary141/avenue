@@ -67,7 +67,7 @@
             <p>Created {{ formatDate(share.created_at) }}</p>
             <p>{{ share.expires_at ? 'Expires ' + formatDate(share.expires_at) : 'Never expires' }}</p>
             <p>{{ share.last_accessed ? 'Last accessed ' + formatDate(share.last_accessed) : 'Never accessed' }}</p>
-            <p>{{ share.download_count }} {{ share.download_count === 1 ? 'download' : 'downloads' }}</p>
+            <p>{{ share.download_count }}<template v-if="share.max_downloads"> of {{ share.max_downloads }}</template> {{ share.download_count === 1 ? 'download' : 'downloads' }}</p>
           </div>
 
           <AppButton
@@ -223,6 +223,11 @@
           <input id="editExpiresAt" v-model="editExpiresAt" type="datetime-local" class="w-full text-sm" />
         </div>
 
+        <div>
+          <label for="editMaxDownloads" class="block text-xs font-medium mb-1" style="color: var(--text-secondary);">Max downloads (leave blank for no limit)</label>
+          <input id="editMaxDownloads" v-model="editMaxDownloads" type="number" min="1" step="1" class="w-full text-sm" />
+        </div>
+
         <div class="flex items-center gap-2">
           <input id="editProtected" v-model="editProtected" type="checkbox" class="rounded" />
           <label for="editProtected" class="text-sm select-none cursor-pointer">Password protected</label>
@@ -273,6 +278,7 @@ interface ShareWithFile {
   require_login: boolean;
   has_password: boolean;
   download_count: number;
+  max_downloads: number;
 }
 
 interface FolderShareLink {
@@ -297,6 +303,7 @@ const sortDir = ref<'asc' | 'desc'>('desc');
 
 const editingShare = ref<ShareWithFile | null>(null);
 const editExpiresAt = ref('');
+const editMaxDownloads = ref('');
 const editProtected = ref(false);
 const editPassword = ref('');
 const editError = ref('');
@@ -342,6 +349,7 @@ function toLocalInput(iso: string | null): string {
 function openEdit(share: ShareWithFile) {
   editingShare.value = share;
   editExpiresAt.value = toLocalInput(share.expires_at);
+  editMaxDownloads.value = share.max_downloads ? String(share.max_downloads) : '';
   editProtected.value = share.has_password;
   editPassword.value = '';
   editError.value = '';
@@ -349,6 +357,7 @@ function openEdit(share: ShareWithFile) {
 
 function closeEdit() {
   editingShare.value = null;
+  editMaxDownloads.value = '';
   editPassword.value = '';
   editError.value = '';
 }
@@ -368,12 +377,16 @@ async function saveEdit() {
 
   // An untouched expiry is sent back as stored, so seconds the input can't
   // show aren't dropped.
-  const body: { expires_at?: string; password?: string; clear_password?: boolean } = {};
+  const body: { expires_at?: string; max_downloads?: number; password?: string; clear_password?: boolean } = {};
   const expiryChanged = editExpiresAt.value !== toLocalInput(share.expires_at);
   if (!expiryChanged && share.expires_at) {
     body.expires_at = share.expires_at;
   } else if (expiryChanged && editExpiresAt.value) {
     body.expires_at = new Date(editExpiresAt.value).toISOString();
+  }
+  // Like the expiry, the download limit is sent in full: blank removes it.
+  if (editMaxDownloads.value) {
+    body.max_downloads = Number(editMaxDownloads.value);
   }
   if (!editProtected.value && share.has_password) {
     body.clear_password = true;
@@ -392,7 +405,9 @@ async function saveEdit() {
 
   const hasPassword = body.clear_password ? false : body.password ? true : share.has_password;
   shares.value = shares.value.map(s =>
-    s.token === share.token ? { ...s, expires_at: body.expires_at ?? null, has_password: hasPassword } : s,
+    s.token === share.token
+      ? { ...s, expires_at: body.expires_at ?? null, max_downloads: body.max_downloads ?? 0, has_password: hasPassword }
+      : s,
   );
   closeEdit();
 }

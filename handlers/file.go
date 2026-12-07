@@ -360,7 +360,7 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FileUpload, map[string]any{"file_id": fileID, "parent_id": parent, "size": total})
+	s.recordAudit(c, audit.FileUpload, map[string]any{"file_id": fileID, "parent_id": parent, "size": total})
 
 	c.JSON(http.StatusCreated, sdk.File{
 		UUID:      fileID,
@@ -443,7 +443,7 @@ func (s *Server) MoveFile(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FileMove, map[string]any{"file_id": fileID, "parent_id": req.Parent})
+	s.recordAudit(c, audit.FileMove, map[string]any{"file_id": fileID, "parent_id": req.Parent})
 	c.Status(http.StatusOK)
 }
 
@@ -484,7 +484,7 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FileRename, map[string]any{"file_id": file.UUID, "name": newName})
+	s.recordAudit(c, audit.FileRename, map[string]any{"file_id": file.UUID, "name": newName})
 	c.Status(http.StatusOK)
 }
 
@@ -531,7 +531,7 @@ func (s *Server) GetFile(c *gin.Context) {
 
 	c.Writer.Flush()
 
-	s.recordUserAudit(c, audit.FileDownload, map[string]any{"file_id": file.UUID})
+	s.recordAudit(c, audit.FileDownload, map[string]any{"file_id": file.UUID})
 
 	// ----- Stream file to client -----
 	if _, err := io.Copy(c.Writer, fileData); err != nil {
@@ -594,7 +594,7 @@ func (s *Server) DownloadFilesZip(c *gin.Context) {
 	for _, file := range files {
 		fileIDs = append(fileIDs, file.UUID)
 	}
-	s.recordUserAudit(c, audit.FileDownload, auditBodies("file_id", fileIDs, nil)...)
+	s.recordAudit(c, audit.FileDownload, auditBodies("file_id", fileIDs, nil)...)
 
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", `attachment; filename="download.zip"`)
@@ -755,7 +755,7 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FileDelete, map[string]any{"file_id": c.Param("fileID")})
+	s.recordAudit(c, audit.FileDelete, map[string]any{"file_id": c.Param("fileID")})
 	c.Status(http.StatusOK)
 }
 
@@ -795,7 +795,7 @@ func (s *Server) RestoreFile(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FileRestore, map[string]any{"file_id": c.Param("fileID")})
+	s.recordAudit(c, audit.FileRestore, map[string]any{"file_id": c.Param("fileID")})
 
 	resp, err := trashRestoreResponse(userID, "File restored")
 	if err != nil {
@@ -831,7 +831,7 @@ func (s *Server) PurgeFile(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FilePurge, map[string]any{"file_id": f.UUID})
+	s.recordAudit(c, audit.FilePurge, map[string]any{"file_id": f.UUID})
 	c.Status(http.StatusOK)
 }
 
@@ -908,7 +908,7 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 			logger.Errorf("empty trash: %v", err)
 		}
 	}
-	s.recordUserAudit(c, audit.FilePurge, purgedFileBodies...)
+	s.recordAudit(c, audit.FilePurge, purgedFileBodies...)
 
 	folders, err := db.ListTrashedFolders(userID)
 	if err != nil {
@@ -929,7 +929,7 @@ func (s *Server) EmptyTrash(c *gin.Context) {
 			}
 		}
 	}
-	s.recordUserAudit(c, audit.FolderPurge, purgedFolderBodies...)
+	s.recordAudit(c, audit.FolderPurge, purgedFolderBodies...)
 
 	c.Status(http.StatusOK)
 }

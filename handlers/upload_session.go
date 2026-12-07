@@ -435,7 +435,7 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.FileUpload, map[string]any{"file_id": fileRecord.UUID, "parent_id": session.Parent, "size": fileRecord.FileSize})
+	s.recordAudit(c, audit.FileUpload, map[string]any{"file_id": fileRecord.UUID, "parent_id": session.Parent, "size": fileRecord.FileSize})
 
 	c.JSON(http.StatusCreated, fileRecord)
 }

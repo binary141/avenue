@@ -74,7 +74,7 @@ func (s *Server) createUserShare(c *gin.Context, resourceType, resourceID string
 		return
 	}
 
-	s.recordUserAudit(c, audit.UserShareCreate, map[string]any{"resource_type": resourceType, "resource_id": resourceID, "grantee_id": grantee.ID, "role": req.Role})
+	s.recordAudit(c, audit.UserShareCreate, map[string]any{"resource_type": resourceType, "resource_id": resourceID, "grantee_id": grantee.ID, "role": req.Role})
 
 	c.JSON(http.StatusCreated, sdk.UserShare{
 		ID:               shareID,
@@ -159,7 +159,7 @@ func (s *Server) UpdateUserShare(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.UserShareUpdate, map[string]any{"share_id": shareID, "role": req.Role})
+	s.recordAudit(c, audit.UserShareUpdate, map[string]any{"share_id": shareID, "role": req.Role})
 	c.Status(http.StatusOK)
 }
 
@@ -187,7 +187,7 @@ func (s *Server) DeleteUserShare(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.UserShareRevoke, map[string]any{"share_id": shareID})
+	s.recordAudit(c, audit.UserShareRevoke, map[string]any{"share_id": shareID})
 	c.Status(http.StatusNoContent)
 }
 

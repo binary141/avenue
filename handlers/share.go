@@ -113,7 +113,7 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.ShareLinkCreate, map[string]any{"kind": "file", "file_id": fileID, "token_ref": shareTokenRef(link.Token)})
+	s.recordAudit(c, audit.ShareLinkCreate, map[string]any{"kind": "file", "file_id": fileID, "token_ref": shareTokenRef(link.Token)})
 
 	c.JSON(http.StatusCreated, sdk.V1ShareLinkResponse{
 		Token:     link.Token,
@@ -162,7 +162,7 @@ func (s *Server) UpdateShareLink(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.ShareLinkUpdate, map[string]any{"kind": "file", "token_ref": shareTokenRef(c.Param("token"))})
+	s.recordAudit(c, audit.ShareLinkUpdate, map[string]any{"kind": "file", "token_ref": shareTokenRef(c.Param("token"))})
 	c.Status(http.StatusOK)
 }
 
@@ -274,7 +274,7 @@ func (s *Server) RevokeShareLink(c *gin.Context) {
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}
-	s.recordUserAudit(c, audit.ShareLinkRevoke, map[string]any{"kind": "file", "token_ref": shareTokenRef(token)})
+	s.recordAudit(c, audit.ShareLinkRevoke, map[string]any{"kind": "file", "token_ref": shareTokenRef(token)})
 	c.Status(http.StatusOK)
 }
 
@@ -333,7 +333,7 @@ func (s *Server) DownloadSharedFile(c *gin.Context) {
 		return
 	}
 
-	s.recordShareAccess(c, map[string]any{"kind": "file", "file_id": file.UUID, "token_ref": shareTokenRef(token)})
+	s.recordAudit(c, audit.ShareLinkAccess, map[string]any{"kind": "file", "file_id": file.UUID, "token_ref": shareTokenRef(token)})
 
 	c.Header("Content-Type", file.MimeType)
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))

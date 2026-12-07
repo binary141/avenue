@@ -165,7 +165,7 @@ func (s *Server) Logout(c *gin.Context) {
 		return
 	}
 
-	s.recordUserAudit(c, audit.UserLogout, nil)
+	s.recordAudit(c, audit.UserLogout, nil)
 	respond(c, http.StatusOK, "OK", nil)
 }
 

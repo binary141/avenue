@@ -13,6 +13,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 - Organize files in nested folders. Rename, move, and search by file name from the root or within a folder.
 - Select several files at once to delete, restore, or move them.
 - Download a single file or a set of files as a zip.
+- Each user has a storage quota, set by an admin. Uploads that would take the user over their quota are refused, and the dashboard shows usage against it. A quota of `0` (the default) means no limit.
 
 **Trash and recovery**
 - Deleted files and folders go to the trash, where they can be restored.
@@ -22,6 +23,8 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 - Share a file or folder with specific users. Their access can be changed or revoked later, and a "Shared with me" view lists what others have shared with you.
 - Create public share links for files and folders, with the ability to list and revoke them. Public link sharing is off by default and is enabled per deployment.
 - Protect a file link with a password (4–128 characters). Each file link shows how many downloads it has had. Folder links don't support passwords yet.
+- Edit a file link after creating it: change its expiry, add, replace, or remove its password. Folder links can't be edited yet.
+- Folder links can allow uploads (`allow_upload`), with an optional per-file size cap (`max_file_size`, `0` for the server default). Anonymous uploads through a folder link are single-request uploads, and they count against the link owner's storage quota. The upload size and quota limits are applied together, so the smaller one wins.
 
 **Accounts and security**
 - Sign in with email and password, and manage active sessions (view them and sign out of individual or all other sessions).
@@ -30,7 +33,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 - Login and password-reset attempts are rate limited to slow down brute-force attempts.
 
 **Administration**
-- Admins can list and create users, and send password reset emails.
+- Admins can list and create users, edit a user's name, email, admin status, and storage quota, reset a user's password, and send password reset emails. The last remaining admin can't be demoted.
 - A seeded root admin account is created on first boot.
 - A dashboard gives an overview of the account's files and storage.
 
@@ -136,6 +139,19 @@ Email is optional, but password resets and invites require it.
 | `SESSION_SWEEP_INTERVAL` | `1h` | How often expired or revoked sessions are removed from the database. |
 | `UPLOAD_SESSION_RETENTION` | `48h` | How long an unfinished chunked upload is kept before cleanup. |
 | `UPLOAD_SESSION_SWEEP_INTERVAL` | `1h` | How often unfinished uploads are checked for cleanup. |
+
+## Maintenance
+
+### Re-sharding stored blobs
+
+`cmd/reshard-blobs` is a one-off tool for installations that predate the sharded blob layout. It moves each file from the old `{createdBy}/{uuid}` path under `UPLOAD_DIR` to `{uuid[0:2]}/{uuid[2:4]}/{uuid}`, and backfills the stored checksum for files that don't have one. It is safe to re-run: files already at their sharded path are left in place, and files with a checksum are skipped.
+
+```sh
+make reshard-blobs-dry-run   # report what would change; touches nothing
+make reshard-blobs           # move blobs and update the database
+```
+
+Stop the API before running it without the dry run. The running server expects blobs at their old paths until they're moved.
 
 ## Frontend
 

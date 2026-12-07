@@ -22,6 +22,34 @@
         </a>
       </div>
 
+      <!-- Password required -->
+      <form
+        v-else-if="passwordRequired"
+        class="bg-white rounded-lg shadow-lg p-8 mt-10 flex flex-col gap-4 text-center"
+        @submit.prevent="submitPassword"
+      >
+        <p class="text-4xl">🔑</p>
+        <h1 class="text-xl font-bold text-gray-800">Password required</h1>
+        <p class="text-gray-500 text-sm">Enter the password the sender gave you to open this folder.</p>
+        <input
+          v-model="passwordInput"
+          type="password"
+          autocomplete="off"
+          placeholder="Password"
+          class="border rounded px-3 py-2 text-sm"
+          aria-label="Folder password"
+        />
+        <p v-if="passwordError" class="text-sm text-red-600">{{ passwordError }}</p>
+        <button
+          type="submit"
+          :disabled="checkingPassword || !passwordInput"
+          class="px-4 py-2 rounded font-semibold text-white disabled:opacity-50"
+          style="background: #3A3F78;"
+        >
+          {{ checkingPassword ? 'Checking…' : 'Unlock' }}
+        </button>
+      </form>
+
       <!-- Not found -->
       <div v-else-if="notFound" class="bg-white rounded-lg shadow-lg p-8 mt-10 text-center">
         <p class="text-4xl mb-3">🔒</p>
@@ -35,8 +63,9 @@
         <div class="flex items-center gap-3 pt-4">
           <span class="text-4xl">📁</span>
           <h1 class="text-2xl font-bold text-white">{{ contents.folder_name }}</h1>
-          <a :href="zipURL" class="ml-auto text-sm text-blue-300 hover:underline" download>Download as zip</a>
+          <button type="button" class="ml-auto text-sm text-blue-300 hover:underline" @click="downloadZip">Download as zip</button>
         </div>
+        <p v-if="downloadError" class="text-sm text-red-300">{{ downloadError }}</p>
 
         <!-- Breadcrumb -->
         <div v-if="breadcrumbs.length > 0" class="flex items-center gap-1 text-sm flex-wrap">
@@ -156,12 +185,12 @@
                 class="shrink-0 text-red-400 hover:text-red-600 transition-colors p-1"
                 title="Delete"
               >🗑️</button>
-              <a
-                :href="fileDownloadURL(file.uuid)"
+              <button
+                type="button"
+                @click="downloadFile(file)"
                 class="shrink-0 px-3 py-1 rounded text-sm font-medium text-white"
                 style="background: #3A3F78;"
-                :download="file.name"
-              >⬇️</a>
+              >⬇️</button>
             </div>
           </div>
         </div>
@@ -198,6 +227,13 @@ const usersStore = useUsersStore();
 const loading = ref(true);
 const notFound = ref(false);
 const loginRequired = ref(false);
+const passwordRequired = ref(false);
+const passwordInput = ref('');
+const passwordError = ref('');
+const checkingPassword = ref(false);
+// The password that opened the folder. Empty when the link has none.
+const password = ref('');
+const downloadError = ref('');
 const contents = ref<FolderContents | null>(null);
 const breadcrumbs = ref<Crumb[]>([]);
 
@@ -214,6 +250,8 @@ const isDragging = ref(false);
 type File_ = globalThis.File;
 
 const apiRoot = (import.meta.env.VITE_APP_API_URL || '').replace(/\/$/, '');
+// Matches sdk.ShareLinkHeaderPassword on the server.
+const SHARE_PASSWORD_HEADER = 'X-Share-Password';
 const token = computed(() => route.params.token as string);
 const subFolderUUID = computed(() => route.query.sub as string | undefined);
 
@@ -226,6 +264,69 @@ const currentUserId = computed(() => usersStore.userData.data.id);
 
 function fileDownloadURL(fileUUID: string): string {
   return `${apiRoot}/api/share/folder/${token.value}/file/${fileUUID}`;
+}
+
+function shareHeaders(): HeadersInit {
+  return password.value ? { [SHARE_PASSWORD_HEADER]: password.value } : {};
+}
+
+// requirePassword shows the password prompt after the server refuses the
+// folder, either because none was given or because the one given is wrong.
+function requirePassword(status: number) {
+  passwordRequired.value = true;
+  if (status === 429) {
+    passwordError.value = 'Too many attempts. Try again later.';
+  } else {
+    passwordError.value = password.value ? 'Incorrect password.' : '';
+  }
+  password.value = '';
+}
+
+async function submitPassword() {
+  password.value = passwordInput.value;
+  passwordInput.value = '';
+  checkingPassword.value = true;
+  await fetchContents();
+  checkingPassword.value = false;
+}
+
+// saveURL triggers a browser download of href. A blob URL is passed here too.
+function saveURL(href: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = filename;
+  a.click();
+}
+
+// triggerDownload saves a file or zip from this folder. An open folder uses a
+// plain link, which streams. A protected folder's password travels as a header,
+// which a plain link can't send, so that path fetches the whole body into
+// memory before saving it.
+async function triggerDownload(url: string, filename: string) {
+  downloadError.value = '';
+  if (!password.value) {
+    saveURL(url, filename);
+    return;
+  }
+
+  const res = await fetch(url, { credentials: 'include', headers: shareHeaders() });
+  if (!res.ok) {
+    downloadError.value = res.status === 429
+      ? 'Too many attempts. Try again later.'
+      : 'Download failed. The link may have expired or been revoked.';
+    return;
+  }
+  const objectURL = URL.createObjectURL(await res.blob());
+  saveURL(objectURL, filename);
+  setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+}
+
+function downloadZip() {
+  return triggerDownload(zipURL.value, `${contents.value?.folder_name ?? 'folder'}.zip`);
+}
+
+function downloadFile(file: File) {
+  return triggerDownload(fileDownloadURL(file.uuid), file.name);
 }
 
 function formatFileSize(bytes: number): string {
@@ -302,6 +403,7 @@ async function uploadFiles() {
       const res = await fetch(url, {
         method: 'POST',
         credentials: 'include',
+        headers: shareHeaders(),
         body: formData,
       });
 
@@ -346,12 +448,16 @@ async function fetchContents() {
     : `${apiRoot}/api/share/folder/${token.value}`;
 
   try {
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetch(url, { credentials: 'include', headers: shareHeaders() });
     if (res.status === 401) {
       loginRequired.value = true;
+    } else if (res.status === 403 || res.status === 429) {
+      requirePassword(res.status);
     } else if (!res.ok) {
       notFound.value = true;
     } else {
+      passwordRequired.value = false;
+      passwordError.value = '';
       const data: FolderContents = await res.json();
       contents.value = data;
       if (data.max_file_size) maxUploadSize.value = data.max_file_size;

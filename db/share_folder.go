@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,7 +10,9 @@ import (
 	"avenue/backend/sdk"
 )
 
-func CreateShareFolderLink(folderUUID, createdBy string, expiresAt *time.Time, requireLogin, allowUpload bool, maxFileSize int64) (sdk.ShareFolderLink, error) {
+// CreateShareFolderLink stores a new folder link. passwordHash is the bcrypt
+// hash of the link password, or empty for a link without one.
+func CreateShareFolderLink(folderUUID, createdBy string, expiresAt *time.Time, requireLogin, allowUpload bool, maxFileSize int64, passwordHash string) (sdk.ShareFolderLink, error) {
 	var link sdk.ShareFolderLink
 
 	token, err := generateToken()
@@ -19,17 +22,19 @@ func CreateShareFolderLink(folderUUID, createdBy string, expiresAt *time.Time, r
 
 	err = DB.QueryRow(`
 		WITH ins AS (
-			INSERT INTO share_folder_links (token, folder_id, created_by, expires_at, require_login, allow_upload, max_file_size)
-			VALUES ($1, (SELECT id FROM folders WHERE uuid=$2), $3::BIGINT, $4, $5, $6, $7)
-			RETURNING id, token, folder_id, created_by, expires_at, created_at, require_login, allow_upload, max_file_size
+			INSERT INTO share_folder_links (token, folder_id, created_by, expires_at, require_login, allow_upload, max_file_size, password_hash)
+			VALUES ($1, (SELECT id FROM folders WHERE uuid=$2), $3::BIGINT, $4, $5, $6, $7, NULLIF($8::TEXT, ''))
+			RETURNING id, token, folder_id, created_by, expires_at, created_at, require_login, allow_upload, max_file_size, password_hash
 		)
 		SELECT ins.id, ins.token, ins.folder_id, fo.uuid, fo.name,
-		       ins.created_by, ins.expires_at, ins.created_at, ins.require_login, ins.allow_upload, ins.max_file_size
+		       ins.created_by, ins.expires_at, ins.created_at, ins.require_login, ins.allow_upload, ins.max_file_size,
+		       ins.password_hash IS NOT NULL
 		FROM ins
 		JOIN folders fo ON fo.id = ins.folder_id
-	`, token, folderUUID, createdBy, utcOrNil(expiresAt), requireLogin, allowUpload, maxFileSize).Scan(
+	`, token, folderUUID, createdBy, utcOrNil(expiresAt), requireLogin, allowUpload, maxFileSize, passwordHash).Scan(
 		&link.ID, &link.Token, &link.FolderIntID, &link.FolderUUID, &link.FolderName,
 		&link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.AllowUpload, &link.MaxFileSize,
+		&link.HasPassword,
 	)
 	if err != nil {
 		return link, fmt.Errorf("unable to create share folder link (folderUUID '%s', createdBy '%s'): %w", folderUUID, createdBy, err)
@@ -50,7 +55,8 @@ func GetShareFolderLink(token string) (sdk.ShareFolderLink, error) {
 
 	err := DB.QueryRow(`
 		SELECT sl.id, sl.token, sl.folder_id, fo.uuid, fo.name,
-		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed
+		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed,
+		       sl.password_hash IS NOT NULL
 		FROM share_folder_links sl
 		JOIN folders fo ON fo.id = sl.folder_id AND fo.deleted_at IS NULL
 		WHERE sl.token = $1
@@ -58,6 +64,7 @@ func GetShareFolderLink(token string) (sdk.ShareFolderLink, error) {
 	`, token).Scan(
 		&link.ID, &link.Token, &link.FolderIntID, &link.FolderUUID, &link.FolderName,
 		&link.CreatedBy, &link.ExpiresAt, &link.CreatedAt, &link.RequireLogin, &link.AllowUpload, &link.MaxFileSize, &link.LastAccessed,
+		&link.HasPassword,
 	)
 	if err != nil {
 		return link, sql.ErrNoRows
@@ -68,12 +75,36 @@ func GetShareFolderLink(token string) (sdk.ShareFolderLink, error) {
 	return link, nil
 }
 
+// GetShareFolderLinkPasswordHash returns the bcrypt hash of a live folder
+// link's password, or an empty string when the link has none. Returns
+// sql.ErrNoRows if the link doesn't exist, has expired, or its folder is gone.
+func GetShareFolderLinkPasswordHash(token string) (string, error) {
+	var hash string
+
+	err := DB.QueryRow(`
+		SELECT COALESCE(sl.password_hash, '')
+		FROM share_folder_links sl
+		JOIN folders fo ON fo.id = sl.folder_id AND fo.deleted_at IS NULL
+		WHERE sl.token = $1
+		  AND COALESCE(sl.expires_at, 'infinity') > now()
+	`, token).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", sql.ErrNoRows
+	}
+	if err != nil {
+		return "", fmt.Errorf("unable to get share folder link password hash: %w", err)
+	}
+
+	return hash, nil
+}
+
 func ListShareFoldersByFolder(folderUUID, createdBy string) ([]sdk.ShareFolderLink, error) {
 	var links []sdk.ShareFolderLink
 
 	rows, err := DB.Query(`
 		SELECT sl.id, sl.token, sl.folder_id, fo.uuid, fo.name,
-		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed
+		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed,
+		       sl.password_hash IS NOT NULL
 		FROM share_folder_links sl
 		JOIN folders fo ON fo.id = sl.folder_id
 		WHERE fo.uuid = $1 AND sl.created_by = $2::BIGINT
@@ -88,7 +119,7 @@ func ListShareFoldersByFolder(folderUUID, createdBy string) ([]sdk.ShareFolderLi
 	for rows.Next() {
 		var l sdk.ShareFolderLink
 		if err := rows.Scan(&l.ID, &l.Token, &l.FolderIntID, &l.FolderUUID, &l.FolderName,
-			&l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.AllowUpload, &l.MaxFileSize, &l.LastAccessed); err != nil {
+			&l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.AllowUpload, &l.MaxFileSize, &l.LastAccessed, &l.HasPassword); err != nil {
 			return nil, fmt.Errorf("unable to list share folders by folder: %w", err)
 		}
 
@@ -103,7 +134,8 @@ func ListShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, error) {
 
 	rows, err := DB.Query(`
 		SELECT sl.id, sl.token, sl.folder_id, COALESCE(fo.uuid, ''), COALESCE(fo.name, ''),
-		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed
+		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed,
+		       sl.password_hash IS NOT NULL
 		FROM share_folder_links sl
 		LEFT JOIN folders fo ON fo.id = sl.folder_id
 		WHERE sl.created_by = $1::BIGINT
@@ -118,7 +150,7 @@ func ListShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, error) {
 	for rows.Next() {
 		var l sdk.ShareFolderLink
 		if err := rows.Scan(&l.ID, &l.Token, &l.FolderIntID, &l.FolderUUID, &l.FolderName,
-			&l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.AllowUpload, &l.MaxFileSize, &l.LastAccessed); err != nil {
+			&l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.AllowUpload, &l.MaxFileSize, &l.LastAccessed, &l.HasPassword); err != nil {
 			return nil, fmt.Errorf("unable to list share folders by user: %w", err)
 		}
 		links = append(links, l)
@@ -132,7 +164,8 @@ func ListExpiredShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, err
 
 	rows, err := DB.Query(`
 		SELECT sl.id, sl.token, sl.folder_id, COALESCE(fo.uuid, ''), COALESCE(fo.name, ''),
-		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed
+		       sl.created_by, sl.expires_at, sl.created_at, sl.require_login, sl.allow_upload, sl.max_file_size, sl.last_accessed,
+		       sl.password_hash IS NOT NULL
 		FROM share_folder_links sl
 		LEFT JOIN folders fo ON fo.id = sl.folder_id
 		WHERE sl.created_by = $1::BIGINT
@@ -147,13 +180,32 @@ func ListExpiredShareFoldersByUser(createdBy string) ([]sdk.ShareFolderLink, err
 	for rows.Next() {
 		var l sdk.ShareFolderLink
 		if err := rows.Scan(&l.ID, &l.Token, &l.FolderIntID, &l.FolderUUID, &l.FolderName,
-			&l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.AllowUpload, &l.MaxFileSize, &l.LastAccessed); err != nil {
+			&l.CreatedBy, &l.ExpiresAt, &l.CreatedAt, &l.RequireLogin, &l.AllowUpload, &l.MaxFileSize, &l.LastAccessed, &l.HasPassword); err != nil {
 			return nil, fmt.Errorf("unable to list expired share folders by user: %w", err)
 		}
 		links = append(links, l)
 	}
 
 	return links, rows.Err()
+}
+
+// UpdateShareFolderLink sets a folder link's expiry to expiresAt (NULL means
+// never). The password is replaced by passwordHash when it is non-empty,
+// removed when clearPassword is set, and otherwise left as it is. Returns
+// sql.ErrNoRows if createdBy didn't create the link. Expired links are matched
+// too, so the owner can extend one.
+func UpdateShareFolderLink(token, createdBy string, expiresAt *time.Time, passwordHash string, clearPassword bool) error {
+	res, err := DB.Exec(`
+		UPDATE share_folder_links
+		SET expires_at = $3,
+		    password_hash = CASE WHEN $4::BOOLEAN THEN NULL
+		                         ELSE COALESCE(NULLIF($5::TEXT, ''), password_hash) END
+		WHERE token = $1 AND created_by = $2::BIGINT
+	`, token, createdBy, utcOrNil(expiresAt), clearPassword, passwordHash)
+	if err := requireRowsAffected(res, err); err != nil {
+		return fmt.Errorf("unable to update share folder link (createdBy '%s'): %w", createdBy, err)
+	}
+	return nil
 }
 
 // DeleteShareFolderLink revokes a link createdBy made. Returns sql.ErrNoRows

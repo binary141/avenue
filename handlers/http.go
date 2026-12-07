@@ -12,6 +12,7 @@ import (
 
 	"avenue/backend/db"
 	"avenue/backend/logger"
+	"avenue/backend/sdk"
 	"avenue/backend/shared"
 
 	"github.com/gin-contrib/cors"
@@ -288,7 +289,7 @@ func (s *Server) useCORS() {
 	s.router.Use(cors.New(cors.Config{
 		AllowOrigins: origins,
 		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders: []string{"Origin", "Content-Type", "content-type", "Accept", "Authorization", "authorization"},
+		AllowHeaders: []string{"Origin", "Content-Type", "content-type", "Accept", "Authorization", "authorization", sdk.ShareLinkHeaderPassword},
 		// The SPA now authenticates via its HttpOnly session cookie rather
 		// than a JS-attached Authorization header, so cross-origin requests
 		// (e.g. the Vite dev server on a different port) need the browser to
@@ -354,6 +355,7 @@ func (s *Server) SetupRoutes() {
 	secureFolderShare.GET("/folder/:folderID/shares", s.ListFolderShares)
 	secureFolderShare.GET("/folder-shares", s.ListUserFolderShares)
 	secureFolderShare.GET("/folder-shares/expired", s.ListExpiredUserFolderShares)
+	secureFolderShare.PATCH("/share/folder/:token", s.UpdateFolderShareLink)
 	secureFolderShare.DELETE("/share/folder/:token", s.RevokeShareFolderLink)
 
 	// Sharing with other users of this server (as opposed to public links).

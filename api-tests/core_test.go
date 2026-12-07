@@ -269,7 +269,7 @@ func TestCORSPreflight(t *testing.T) {
 	testClient(t) // skip when no server is reachable
 
 	allowed := getenv("AVENUE_TEST_ALLOWED_ORIGIN", "")
-	preflight := func(t *testing.T, origin string) *http.Response {
+	preflight := func(t *testing.T, origin, requestHeaders string) *http.Response {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodOptions, baseURL()+"/v1/ping", nil)
 		if err != nil {
@@ -277,7 +277,7 @@ func TestCORSPreflight(t *testing.T) {
 		}
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Access-Control-Request-Method", http.MethodGet)
-		req.Header.Set("Access-Control-Request-Headers", "Authorization")
+		req.Header.Set("Access-Control-Request-Headers", requestHeaders)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatalf("OPTIONS: %v", err)
@@ -288,9 +288,20 @@ func TestCORSPreflight(t *testing.T) {
 
 	t.Run("unlisted origin gets no CORS grant", func(t *testing.T) {
 		t.Parallel()
-		resp := preflight(t, "http://not-allowed.invalid")
+		resp := preflight(t, "http://not-allowed.invalid", "Authorization")
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
 			t.Errorf("Allow-Origin = %q, want none", got)
+		}
+	})
+
+	t.Run("listed origin may send the share password header", func(t *testing.T) {
+		t.Parallel()
+		if allowed == "" {
+			t.Skip("skipping: set AVENUE_TEST_ALLOWED_ORIGIN to an origin in the server's ALLOWED_ORIGINS")
+		}
+		resp := preflight(t, allowed, sdk.ShareLinkHeaderPassword)
+		if !strings.Contains(strings.ToLower(resp.Header.Get("Access-Control-Allow-Headers")), strings.ToLower(sdk.ShareLinkHeaderPassword)) {
+			t.Errorf("Allow-Headers = %q, want it to include %s", resp.Header.Get("Access-Control-Allow-Headers"), sdk.ShareLinkHeaderPassword)
 		}
 	})
 
@@ -299,7 +310,7 @@ func TestCORSPreflight(t *testing.T) {
 		if allowed == "" {
 			t.Skip("skipping: set AVENUE_TEST_ALLOWED_ORIGIN to an origin in the server's ALLOWED_ORIGINS")
 		}
-		resp := preflight(t, allowed)
+		resp := preflight(t, allowed, "Authorization")
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != allowed {
 			t.Errorf("Allow-Origin = %q, want %q", got, allowed)
 		}

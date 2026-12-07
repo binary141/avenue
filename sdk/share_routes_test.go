@@ -55,6 +55,9 @@ func TestShareRoutes(t *testing.T) {
 			http.MethodGet, "/v1/folder-shares/expired", ""},
 		{"revoke folder link", func(c *Client) error { return c.RevokeShareFolderLink(h, "tok") },
 			http.MethodDelete, "/v1/share/folder/tok", ""},
+		{"update folder link", func(c *Client) error {
+			return c.UpdateShareFolderLink(h, "tok", UpdateShareFolderLinkRequest{Password: "secret"})
+		}, http.MethodPatch, "/v1/share/folder/tok", `{"password":"secret","clear_password":false}`},
 		{"shared folder contents", func(c *Client) error { _, err := c.GetSharedFolderContents(h, "tok"); return err },
 			http.MethodGet, "/api/share/folder/tok", ""},
 		{"browse shared subfolder", func(c *Client) error { _, err := c.BrowseSharedSubFolder(h, "tok", "sub"); return err },

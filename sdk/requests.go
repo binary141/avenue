@@ -96,8 +96,9 @@ const MaxZipDownloadIDs = 500
 // parameter keeps the password out of URLs, logs, and browser history.
 const ShareLinkHeaderPassword = "X-Share-Password"
 
-// CreateShareLinkRequest creates a public link. Password is supported for file
-// links only; folder links reject it. An empty password means no password.
+// CreateShareLinkRequest creates a public link. An empty password means no
+// password. Folder links accept the same fields as file links, except
+// MaxDownloads, which only applies to file links.
 type CreateShareLinkRequest struct {
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	RequireLogin bool       `json:"require_login"`
@@ -116,6 +117,16 @@ type CreateShareLinkRequest struct {
 type UpdateShareLinkRequest struct {
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	MaxDownloads  int64      `json:"max_downloads,omitempty" binding:"min=0"`
+	Password      string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
+	ClearPassword bool       `json:"clear_password"`
+}
+
+// UpdateShareFolderLinkRequest changes a folder share link. ExpiresAt is the
+// link's full value, so omitting it removes the expiry. Password, ClearPassword
+// and sending neither work as they do for UpdateShareLinkRequest. Folder links
+// have no download limit, so MaxDownloads isn't accepted.
+type UpdateShareFolderLinkRequest struct {
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	Password      string     `json:"password,omitempty" binding:"omitempty,min=4,max=128"`
 	ClearPassword bool       `json:"clear_password"`
 }

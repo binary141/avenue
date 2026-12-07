@@ -22,8 +22,8 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 **Share**
 - Share a file or folder with specific users. Their access can be changed or revoked later, and a "Shared with me" view lists what others have shared with you.
 - Create public share links for files and folders, with the ability to list and revoke them. Public link sharing is off by default and is enabled per deployment.
-- Protect a file link with a password (4–128 characters). Each file link shows how many downloads it has had. Folder links don't support passwords yet.
-- Edit a file link after creating it: change its expiry, add, replace, or remove its password. Folder links can't be edited yet.
+- Protect a file or folder link with a password (4–128 characters). Each file link shows how many downloads it has had. A password-protected folder link checks the password on every request, including browsing subfolders, uploads, and zip downloads.
+- Edit a file or folder link after creating it: change its expiry, add, replace, or remove its password. File links can also change their download limit.
 - Folder links can allow uploads (`allow_upload`), with an optional per-file size cap (`max_file_size`, `0` for the server default). Anonymous uploads through a folder link are single-request uploads, and they count against the link owner's storage quota. The upload size and quota limits are applied together, so the smaller one wins.
 
 **Accounts and security**

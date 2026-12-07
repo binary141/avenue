@@ -113,6 +113,9 @@ type ShareFolderLink struct {
 	AllowUpload  bool       `json:"allow_upload"`
 	MaxFileSize  int64      `json:"max_file_size"`
 	LastAccessed *time.Time `json:"last_accessed"`
+	// HasPassword reports whether a password is set. The password itself is
+	// never included.
+	HasPassword bool `json:"has_password"`
 }
 
 type SessionInfo struct {

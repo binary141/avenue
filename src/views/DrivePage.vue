@@ -417,6 +417,7 @@
               class="share-link-row flex items-center gap-2 rounded px-3 py-2 text-sm"
             >
               <span class="flex-1 font-mono text-xs share-modal-subtext truncate">{{ folderShareLinkURL(link.token) }}</span>
+              <span v-if="link.has_password" class="text-xs share-modal-muted whitespace-nowrap shrink-0" title="Password protected">🔒</span>
               <span class="text-xs share-modal-muted whitespace-nowrap shrink-0">
                 {{ link.expires_at ? formatExpiry(link.expires_at) : 'Never expires' }}
               </span>
@@ -438,6 +439,18 @@
           <input
             v-model="folderShareExpiresAt"
             type="datetime-local"
+            class="w-full text-sm"
+          />
+        </div>
+
+        <div class="mb-4">
+          <label for="folderSharePassword" class="block text-xs font-medium share-modal-muted mb-1">Password (optional, 4–128 characters)</label>
+          <input
+            id="folderSharePassword"
+            v-model="folderSharePassword"
+            type="password"
+            autocomplete="new-password"
+            maxlength="128"
             class="w-full text-sm"
           />
         </div>
@@ -784,6 +797,7 @@ const sharedFileCounts = ref<Record<string, number>>({});
 // ----- Folder Share State -----
 const sharingFolder = ref<FolderItem | null>(null);
 const folderShareExpiresAt = ref('');
+const folderSharePassword = ref('');
 const folderShareRequireLogin = ref(false);
 const folderShareAllowUpload = ref(false);
 const folderShareMaxFileSizeMB = ref(0);
@@ -1184,6 +1198,7 @@ async function loadFolderShares(folderUUID: string) {
 function openFolderShareModal(folder: FolderItem) {
   sharingFolder.value = folder
   folderShareExpiresAt.value = ''
+  folderSharePassword.value = ''
   folderShareRequireLogin.value = false
   folderShareAllowUpload.value = false
   folderShareMaxFileSizeMB.value = 0
@@ -1196,6 +1211,7 @@ function closeFolderShareModal() {
   sharingFolder.value = null
   folderShareLinks.value = []
   folderShareExpiresAt.value = ''
+  folderSharePassword.value = ''
   folderShareRequireLogin.value = false
   folderShareAllowUpload.value = false
   folderShareMaxFileSizeMB.value = 0
@@ -1210,9 +1226,12 @@ async function generateFolderShareLink() {
   if (!sharingFolder.value) return
   folderShareGenerating.value = true
 
-  const body: { expires_at?: string; require_login?: boolean; allow_upload?: boolean; max_file_size?: number } = {}
+  const body: { expires_at?: string; require_login?: boolean; allow_upload?: boolean; max_file_size?: number; password?: string } = {}
   if (folderShareExpiresAt.value) {
     body.expires_at = new Date(folderShareExpiresAt.value).toISOString()
+  }
+  if (folderSharePassword.value) {
+    body.password = folderSharePassword.value
   }
   if (folderShareRequireLogin.value) {
     body.require_login = true
@@ -1237,8 +1256,10 @@ async function generateFolderShareLink() {
       token: response.body.token,
       expires_at: response.body.expires_at ?? null,
       created_at: response.body.created_at,
+      has_password: Boolean(body.password),
     })
     folderShareExpiresAt.value = ''
+    folderSharePassword.value = ''
     const folderUUID = sharingFolder.value.uuid
     sharedFolderCounts.value[folderUUID] = (sharedFolderCounts.value[folderUUID] || 0) + 1
   } else {

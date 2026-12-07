@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"regexp"
 	"slices"
@@ -107,4 +108,54 @@ func TestEventTypesMatchSeededRows(t *testing.T) {
 			t.Errorf("event type %q has no seed row in migration 0024", et)
 		}
 	}
+}
+
+func TestCursorRoundTrip(t *testing.T) {
+	t.Parallel()
+	want := Cursor{
+		OccurredAt: time.Date(2026, 12, 6, 11, 30, 15, 123456000, time.UTC),
+		ID:         9001,
+	}
+
+	got, err := DecodeCursor(want.Encode())
+	if err != nil {
+		t.Fatalf("DecodeCursor(Encode()) error = %v", err)
+	}
+	if !got.OccurredAt.Equal(want.OccurredAt) || got.ID != want.ID {
+		t.Errorf("round trip = %+v, want %+v", got, want)
+	}
+}
+
+func TestDecodeCursorRejectsBadTokens(t *testing.T) {
+	t.Parallel()
+	valid := Cursor{OccurredAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ID: 1}
+	tests := []struct {
+		name  string
+		token string
+	}{
+		{name: "not base64", token: "!!!"},
+		{name: "no separator", token: "MjAyNi0wMS0wMVQwMDowMDowMFo"},
+		{name: "bad time", token: encodeRaw("yesterday|1")},
+		{name: "bad id", token: encodeRaw("2026-01-01T00:00:00Z|abc")},
+		{name: "zero id", token: encodeRaw("2026-01-01T00:00:00Z|0")},
+		{name: "trailing junk id", token: encodeRaw("2026-01-01T00:00:00Z|1x")},
+		{name: "empty", token: ""},
+	}
+	if _, err := DecodeCursor(valid.Encode()); err != nil {
+		t.Fatalf("valid cursor failed to decode: %v", err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := DecodeCursor(tt.token); err == nil {
+				t.Errorf("DecodeCursor(%q) error = nil, want error", tt.token)
+			}
+		})
+	}
+}
+
+// encodeRaw builds a cursor token from an arbitrary payload, to test how
+// DecodeCursor handles payloads Encode would never produce.
+func encodeRaw(payload string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(payload))
 }

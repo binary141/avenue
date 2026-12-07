@@ -50,6 +50,12 @@ const router = createRouter({
             meta: { requiresAdmin: true },
         },
         {
+            path: '/admin/audit',
+            name: 'audit',
+            component: () => import('@/views/AuditPage.vue'),
+            meta: { requiresAdmin: true },
+        },
+        {
             path: '/share/:token',
             name: 'share',
             component: () => import('@/views/SharePage.vue'),

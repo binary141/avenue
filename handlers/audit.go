@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"net/http"
 	"strconv"
 	"time"
 
 	"avenue/backend/audit"
 	"avenue/backend/db"
 	"avenue/backend/logger"
+	"avenue/backend/sdk"
 	"avenue/backend/shared"
 
 	"github.com/gin-gonic/gin"
@@ -158,4 +160,71 @@ func auditBodies(key string, ids []string, fields map[string]any) []map[string]a
 		bodies = append(bodies, body)
 	}
 	return bodies
+}
+
+// ListAuditEvents returns one page of audit events, newest first. Route-level
+// middleware restricts it to admins.
+func (s *Server) ListAuditEvents(c *gin.Context) {
+	var req sdk.ListAuditEventsRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		respond(c, http.StatusBadRequest, "invalid query", err)
+		return
+	}
+
+	filter := audit.Filter{
+		UserID: req.UserID,
+		// One extra row tells us whether an older page exists without a second query.
+		Limit: req.Limit + 1,
+	}
+	if req.Type != "" {
+		eventType := audit.EventType(req.Type)
+		if !eventType.Valid() {
+			respond(c, http.StatusBadRequest, "unknown event type", nil)
+			return
+		}
+		filter.Type = eventType
+	}
+	if req.Before != "" {
+		cursor, err := audit.DecodeCursor(req.Before)
+		if err != nil {
+			respond(c, http.StatusBadRequest, "invalid cursor", err)
+			return
+		}
+		filter.Before = &cursor
+	}
+
+	events, err := s.audit.List(c.Request.Context(), filter)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not list audit events", err)
+		return
+	}
+
+	resp := sdk.ListAuditEventsResponse{Events: make([]sdk.AuditEvent, 0, min(len(events), req.Limit))}
+	if len(events) > req.Limit {
+		events = events[:req.Limit]
+		resp.NextCursor = events[len(events)-1].Cursor().Encode()
+	}
+	for _, e := range events {
+		resp.Events = append(resp.Events, sdk.AuditEvent{
+			ID:         e.ID,
+			Type:       string(e.Type),
+			UserID:     e.UserID,
+			UserEmail:  e.UserEmail,
+			IPAddress:  e.IPAddress,
+			Body:       e.Body,
+			OccurredAt: e.OccurredAt,
+		})
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// ListAuditEventTypes returns every event type the server records, so the UI
+// filter can't drift from the audit package.
+func (s *Server) ListAuditEventTypes(c *gin.Context) {
+	types := audit.EventTypes()
+	names := make([]string, 0, len(types))
+	for _, t := range types {
+		names = append(names, string(t))
+	}
+	c.JSON(http.StatusOK, names)
 }

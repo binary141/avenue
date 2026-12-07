@@ -71,6 +71,15 @@
           </div>
 
           <AppButton
+            @click="openEdit(share)"
+            variant="secondary"
+            size="sm"
+            class="shrink-0"
+          >
+            Edit
+          </AppButton>
+
+          <AppButton
             @click="copyLink(share.token, 'file')"
             size="sm"
             class="shrink-0"
@@ -201,6 +210,48 @@
         </div>
       </div>
     </div>
+
+    <!-- Edit file link -->
+    <AppModal :show="!!editingShare" width="460px" @close="closeEdit">
+      <template #header>
+        <h3 class="text-lg font-bold">Edit link for "{{ editingShare?.file_name }}"</h3>
+      </template>
+
+      <div class="flex flex-col gap-4">
+        <div>
+          <label for="editExpiresAt" class="block text-xs font-medium mb-1" style="color: var(--text-secondary);">Expires (leave blank for no expiry)</label>
+          <input id="editExpiresAt" v-model="editExpiresAt" type="datetime-local" class="w-full text-sm" />
+        </div>
+
+        <div class="flex items-center gap-2">
+          <input id="editProtected" v-model="editProtected" type="checkbox" class="rounded" />
+          <label for="editProtected" class="text-sm select-none cursor-pointer">Password protected</label>
+        </div>
+
+        <div v-if="editProtected">
+          <label for="editPassword" class="block text-xs font-medium mb-1" style="color: var(--text-secondary);">
+            {{ editingShare?.has_password ? 'New password (leave blank to keep the current one)' : 'Password (4–128 characters)' }}
+          </label>
+          <input
+            id="editPassword"
+            v-model="editPassword"
+            type="password"
+            autocomplete="new-password"
+            maxlength="128"
+            class="w-full text-sm"
+          />
+        </div>
+
+        <ErrorMessage :msg="editError" @clear="editError = ''" />
+      </div>
+
+      <template #footer>
+        <AppButton @click="closeEdit" variant="secondary" size="sm">Cancel</AppButton>
+        <AppButton @click="saveEdit" :disabled="editSaving" size="sm">
+          {{ editSaving ? 'Saving…' : 'Save' }}
+        </AppButton>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -208,6 +259,7 @@
 import { ref, computed, onMounted } from 'vue';
 import api from '@/utils/api';
 import AppButton from './components/AppButton.vue';
+import AppModal from './components/AppModal.vue';
 import SpinnerView from './components/SpinnerView.vue';
 import ErrorMessage from './components/ErrorMessage.vue';
 
@@ -243,6 +295,13 @@ const copied = ref<Record<string, boolean>>({});
 const sortKey = ref<'name' | 'date'>('date');
 const sortDir = ref<'asc' | 'desc'>('desc');
 
+const editingShare = ref<ShareWithFile | null>(null);
+const editExpiresAt = ref('');
+const editProtected = ref(false);
+const editPassword = ref('');
+const editError = ref('');
+const editSaving = ref(false);
+
 function sortByKey<T extends { created_at: string }>(list: T[], nameOf: (item: T) => string): T[] {
   const sorted = list.slice();
   sorted.sort((a, b) => {
@@ -269,6 +328,73 @@ function folderShareLinkURL(token: string): string {
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+// toLocalInput formats an ISO time as a datetime-local value. That input has no
+// seconds, so saveEdit compares against this to tell whether the expiry changed.
+function toLocalInput(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function openEdit(share: ShareWithFile) {
+  editingShare.value = share;
+  editExpiresAt.value = toLocalInput(share.expires_at);
+  editProtected.value = share.has_password;
+  editPassword.value = '';
+  editError.value = '';
+}
+
+function closeEdit() {
+  editingShare.value = null;
+  editPassword.value = '';
+  editError.value = '';
+}
+
+async function saveEdit() {
+  const share = editingShare.value;
+  if (!share) return;
+
+  if (editProtected.value && editPassword.value.length > 0 && editPassword.value.length < 4) {
+    editError.value = 'Password must be at least 4 characters';
+    return;
+  }
+  if (editProtected.value && !share.has_password && !editPassword.value) {
+    editError.value = 'Enter a password to protect this link';
+    return;
+  }
+
+  // An untouched expiry is sent back as stored, so seconds the input can't
+  // show aren't dropped.
+  const body: { expires_at?: string; password?: string; clear_password?: boolean } = {};
+  const expiryChanged = editExpiresAt.value !== toLocalInput(share.expires_at);
+  if (!expiryChanged && share.expires_at) {
+    body.expires_at = share.expires_at;
+  } else if (expiryChanged && editExpiresAt.value) {
+    body.expires_at = new Date(editExpiresAt.value).toISOString();
+  }
+  if (!editProtected.value && share.has_password) {
+    body.clear_password = true;
+  } else if (editProtected.value && editPassword.value) {
+    body.password = editPassword.value;
+  }
+
+  editSaving.value = true;
+  const response = await api({ url: `v1/share/${share.token}`, method: 'PATCH', json: body });
+  editSaving.value = false;
+
+  if (!response.ok) {
+    editError.value = response.body?.error || 'Failed to update link';
+    return;
+  }
+
+  const hasPassword = body.clear_password ? false : body.password ? true : share.has_password;
+  shares.value = shares.value.map(s =>
+    s.token === share.token ? { ...s, expires_at: body.expires_at ?? null, has_password: hasPassword } : s,
+  );
+  closeEdit();
 }
 
 async function loadShares() {

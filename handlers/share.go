@@ -49,6 +49,19 @@ func checkSharePassword(token, hash, password string) error {
 	return nil
 }
 
+// hashSharePassword returns the bcrypt hash to store for password, or an empty
+// string when password is empty (no password).
+func hashSharePassword(password string) (string, error) {
+	if password == "" {
+		return "", nil
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("hash share link password: %w", err)
+	}
+	return string(hash), nil
+}
+
 // sharePasswordStatus maps a checkSharePassword error to an HTTP status. A
 // missing or wrong password is 403 rather than 401, since 401 means the caller
 // must log in, which the frontend acts on.
@@ -87,14 +100,10 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		return
 	}
 
-	var passwordHash string
-	if req.Password != "" {
-		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			respond(c, http.StatusInternalServerError, "", fmt.Errorf("hash share link password: %w", err))
-			return
-		}
-		passwordHash = string(hash)
+	passwordHash, err := hashSharePassword(req.Password)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
 	}
 
 	link, err := db.CreateShareLink(fileID, userID, req.ExpiresAt, req.RequireLogin, passwordHash)
@@ -108,6 +117,49 @@ func (s *Server) CreateShareLink(c *gin.Context) {
 		ExpiresAt: link.ExpiresAt,
 		CreatedAt: link.CreatedAt,
 	})
+}
+
+// UpdateShareLink sets a file link's expiry and password. The body is required
+// because an empty one would otherwise clear the expiry by accident.
+func (s *Server) UpdateShareLink(c *gin.Context) {
+	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	var req sdk.UpdateShareLinkRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	if req.Password != "" && req.ClearPassword {
+		respond(c, http.StatusBadRequest, "", errors.New("password and clear_password cannot both be set"))
+		return
+	}
+
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		respond(c, http.StatusBadRequest, "", errors.New("expires_at must be in the future"))
+		return
+	}
+
+	passwordHash, err := hashSharePassword(req.Password)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	if err := db.UpdateShareLink(c.Param("token"), userID, req.ExpiresAt, passwordHash, req.ClearPassword); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(c, http.StatusNotFound, "share link not found", nil)
+			return
+		}
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+
+	c.Status(http.StatusOK)
 }
 
 func (s *Server) GetShareLinkMeta(c *gin.Context) {

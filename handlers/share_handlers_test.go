@@ -127,6 +127,7 @@ func TestShareHandlersRequireUserInContext(t *testing.T) {
 		{"list file links", http.MethodGet, "/file/:fileID/shares", "/file/f/shares", s.ListFileShares},
 		{"list user links", http.MethodGet, "/shares", "/shares", s.ListUserShares},
 		{"list expired user links", http.MethodGet, "/shares/expired", "/shares/expired", s.ListExpiredUserShares},
+		{"update file link", http.MethodPatch, "/share/:token", "/share/t", s.UpdateShareLink},
 		{"revoke file link", http.MethodDelete, "/share/:token", "/share/t", s.RevokeShareLink},
 		{"create folder link", http.MethodPost, "/folder/:folderID/share", "/folder/f/share", s.CreateFolderShareLink},
 		{"list folder links", http.MethodGet, "/folder/:folderID/shares", "/folder/f/shares", s.ListFolderShares},

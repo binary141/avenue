@@ -210,6 +210,25 @@ func ListExpiredSharesByUser(createdBy string) ([]sdk.ShareLinkWithFileName, err
 	return links, rows.Err()
 }
 
+// UpdateShareLink sets a link's expiry to expiresAt (NULL means never). The
+// password is replaced by passwordHash when it is non-empty, removed when
+// clearPassword is set, and otherwise left as it is. Returns sql.ErrNoRows if
+// createdBy didn't create the link. Expired links are matched too, so the
+// owner can extend one.
+func UpdateShareLink(token, createdBy string, expiresAt *time.Time, passwordHash string, clearPassword bool) error {
+	res, err := DB.Exec(`
+		UPDATE share_links
+		SET expires_at = $3,
+		    password_hash = CASE WHEN $4::BOOLEAN THEN NULL
+		                         ELSE COALESCE(NULLIF($5::TEXT, ''), password_hash) END
+		WHERE token = $1 AND created_by = $2::BIGINT
+	`, token, createdBy, utcOrNil(expiresAt), clearPassword, passwordHash)
+	if err := requireRowsAffected(res, err); err != nil {
+		return fmt.Errorf("unable to update share link (createdBy '%s'): %w", createdBy, err)
+	}
+	return nil
+}
+
 // DeleteShareLink revokes a link createdBy made. Returns sql.ErrNoRows if
 // there is no such link.
 func DeleteShareLink(token, createdBy string) error {

@@ -41,25 +41,21 @@ func (s *Server) LoginMeta(c *gin.Context) {
 	c.JSON(http.StatusOK, sdk.V1LoginMetaResponse{RegistrationEnabled: strconv.FormatBool(enabled)})
 }
 
-// Login signs in a web client. The session is also set in cookies, which the
-// browser sends back on later requests.
+// Login signs in a client. req.ClientType picks the session kind: "web" (the
+// default when empty) also sets cookies, which the browser sends back on later
+// requests. "mobile" and "cli" sessions get no cookies. The client sends the
+// session ID back as an Authorization header instead.
 func (s *Server) Login(c *gin.Context) {
-	s.login(c, db.ClientTypeWeb)
-}
-
-// LoginMobile signs in the mobile app. It returns the same body as Login but
-// creates a mobile session, which lasts MobileSessionRollingWindow. The app
-// sends the session ID back as an Authorization header, so no cookies are set.
-func (s *Server) LoginMobile(c *gin.Context) {
-	s.login(c, db.ClientTypeMobile)
-}
-
-func (s *Server) login(c *gin.Context, clientType string) {
 	var req sdk.LoginRequest
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Status(http.StatusBadRequest)
 		return
+	}
+
+	clientType := db.ClientTypeWeb
+	if req.ClientType != "" {
+		clientType = req.ClientType
 	}
 
 	emailKey := normalizeEmailKey(req.Email)

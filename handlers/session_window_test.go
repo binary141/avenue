@@ -19,6 +19,8 @@ func TestSessionWindow(t *testing.T) {
 		{name: "mobile", clientType: db.ClientTypeMobile, want: MobileSessionRollingWindow},
 		{name: "web window is 15 minutes", clientType: db.ClientTypeWeb, want: 15 * time.Minute},
 		{name: "mobile window is 90 days", clientType: db.ClientTypeMobile, want: 90 * 24 * time.Hour},
+		{name: "cli", clientType: db.ClientTypeCLI, want: CLISessionRollingWindow},
+		{name: "cli window is 90 days", clientType: db.ClientTypeCLI, want: 90 * 24 * time.Hour},
 		// Anything unexpected gets the web window, the shorter of the two.
 		{name: "empty falls back to web", clientType: "", want: SessionRollingWindow},
 		{name: "unknown falls back to web", clientType: "desktop", want: SessionRollingWindow},

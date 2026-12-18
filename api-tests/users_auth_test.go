@@ -51,15 +51,14 @@ func uaRegister(t *testing.T, client *sdk.Client) string {
 func uaTryLogin(t *testing.T, client *sdk.Client, req sdk.LoginRequest, mobile bool) (sdk.V1LoginResponse, error) {
 	t.Helper()
 
-	login := client.Login
 	if mobile {
-		login = client.LoginMobile
+		req.ClientType = sdk.LoginClientTypeMobile
 	}
 
 	var resp sdk.V1LoginResponse
 	var err error
 	waitUntil(t, uaRateLimitWait, uaRateLimitPoll, "the login rate limit to clear", func() bool {
-		resp, err = login(http.Header{}, req)
+		resp, err = client.Login(http.Header{}, req)
 		return !isStatus(err, http.StatusTooManyRequests)
 	})
 	return resp, err

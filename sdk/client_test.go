@@ -119,19 +119,23 @@ func TestNameInPathIsEscaped(t *testing.T) {
 	}
 }
 
-func TestLoginMobileUsesMobileRoute(t *testing.T) {
+func TestLoginSendsClientType(t *testing.T) {
 	t.Parallel()
-	var gotMethod, gotPath string
-	c, done := recordingServer(t, func(r *http.Request, _ []byte) {
-		gotMethod, gotPath = r.Method, r.URL.Path
+	var gotMethod, gotPath, gotBody string
+	c, done := recordingServer(t, func(r *http.Request, body []byte) {
+		gotMethod, gotPath, gotBody = r.Method, r.URL.Path, string(body)
 	})
 	defer done()
 
-	if _, err := c.LoginMobile(http.Header{}, LoginRequest{Email: "a@example.com", Password: "password1"}); err != nil {
-		t.Fatalf("LoginMobile: %v", err)
+	req := LoginRequest{Email: "a@example.com", Password: "password1", ClientType: LoginClientTypeMobile}
+	if _, err := c.Login(http.Header{}, req); err != nil {
+		t.Fatalf("Login: %v", err)
 	}
-	if gotMethod != http.MethodPost || gotPath != "/login-mobile" {
-		t.Errorf("request = %s %s, want POST /login-mobile", gotMethod, gotPath)
+	if gotMethod != http.MethodPost || gotPath != "/login" {
+		t.Errorf("request = %s %s, want POST /login", gotMethod, gotPath)
+	}
+	if want := `"clientType":"mobile"`; !strings.Contains(gotBody, want) {
+		t.Errorf("body = %s, want it to contain %s", gotBody, want)
 	}
 }
 

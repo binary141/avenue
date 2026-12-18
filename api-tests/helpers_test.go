@@ -162,7 +162,7 @@ func testClient(t *testing.T) *sdk.Client {
 // fresh, randomly-named user for the run when the server has self
 // registration enabled (as docker-compose's dev config does); otherwise it
 // falls back to logging in with AVENUE_TEST_EMAIL / AVENUE_TEST_PASSWORD
-// (defaulting to the root user seeded by ROOT_USER_EMAIL/ROOT_USER_PASSWORD).
+// (defaulting to root@gmail.com / password, the APP_ENV=dev root defaults).
 func authedClient(t *testing.T) (*sdk.Client, http.Header) {
 	t.Helper()
 

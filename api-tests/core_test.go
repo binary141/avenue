@@ -244,7 +244,7 @@ func TestMobileSessionUsesLongWindow(t *testing.T) {
 	if _, err := client.Register(http.Header{}, sdk.RegisterRequest{Email: email, Password: password}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	login, err := client.LoginMobile(http.Header{}, sdk.LoginRequest{Email: email, Password: password})
+	login, err := client.Login(http.Header{}, sdk.LoginRequest{Email: email, Password: password, ClientType: sdk.LoginClientTypeMobile})
 	if err != nil {
 		t.Skipf("skipping: mobile login failed (rate limited?): %v", err)
 	}

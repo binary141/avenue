@@ -54,10 +54,17 @@ const SessionRollingWindow = 15 * time.Minute
 // meant to stay signed in across app restarts.
 const MobileSessionRollingWindow = 90 * 24 * time.Hour
 
+// CLISessionRollingWindow is the equivalent for avenue-cli sessions. It matches
+// the mobile window so a CLI login doesn't expire sooner than the app's.
+const CLISessionRollingWindow = 90 * 24 * time.Hour
+
 // sessionWindow returns the rolling window for a session of clientType.
 func sessionWindow(clientType string) time.Duration {
-	if clientType == db.ClientTypeMobile {
+	switch clientType {
+	case db.ClientTypeMobile:
 		return MobileSessionRollingWindow
+	case db.ClientTypeCLI:
+		return CLISessionRollingWindow
 	}
 	return SessionRollingWindow
 }
@@ -311,7 +318,6 @@ func (s *Server) SetupRoutes() {
 
 	unsecuredRouter.GET("/ping", s.pingHandler)
 	unsecuredRouter.POST("/login", s.Login)
-	unsecuredRouter.POST("/login-mobile", s.LoginMobile)
 	unsecuredRouter.GET("/loginMeta", s.LoginMeta)
 	unsecuredRouter.POST("/register", s.Register)
 	unsecuredRouter.POST("/forgot-password", s.ForgotPassword)

@@ -2,9 +2,20 @@ package sdk
 
 import "time"
 
+// Client types a login can request. The type sets the session's lifetime and
+// whether the server sets cookies.
+const (
+	LoginClientTypeWeb    = "web"
+	LoginClientTypeMobile = "mobile"
+	LoginClientTypeCLI    = "cli"
+)
+
+// LoginRequest signs a client in. ClientType is one of the LoginClientType
+// values. Empty means web, so existing web clients need no change.
 type LoginRequest struct {
-	Email    string `json:"email" binding:"required,email,min=4,max=64"`
-	Password string `json:"password" binding:"required,min=8,max=128"`
+	Email      string `json:"email" binding:"required,email,min=4,max=64"`
+	Password   string `json:"password" binding:"required,min=8,max=128"`
+	ClientType string `json:"clientType,omitempty" binding:"omitempty,oneof=web mobile cli"`
 }
 
 type RegisterRequest struct {

@@ -17,18 +17,11 @@ func (c *Client) LoginMeta(h http.Header) (V1LoginMetaResponse, error) {
 }
 
 // Login authenticates with an email/password and returns the new session.
+// req.ClientType selects the session kind (see LoginRequest). Non-web clients
+// send the returned SessionID back in the Authorization header.
 func (c *Client) Login(h http.Header, req LoginRequest) (V1LoginResponse, error) {
 	var out V1LoginResponse
 	err := c.request(h, http.MethodPost, "/login", req, &out)
-	return out, err
-}
-
-// LoginMobile authenticates the mobile app. It returns the same body as Login,
-// but the session lasts for the mobile window (90 days, rolling) and is sent
-// back in the Authorization header instead of cookies.
-func (c *Client) LoginMobile(h http.Header, req LoginRequest) (V1LoginResponse, error) {
-	var out V1LoginResponse
-	err := c.request(h, http.MethodPost, "/login-mobile", req, &out)
 	return out, err
 }
 

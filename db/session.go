@@ -14,6 +14,7 @@ import (
 const (
 	ClientTypeWeb    = "web"
 	ClientTypeMobile = "mobile"
+	ClientTypeCLI    = "cli"
 )
 
 // sessionSelect is the column list and FROM/JOIN clause scanSession reads;

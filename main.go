@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"avenue/backend/db"
@@ -59,10 +60,15 @@ func run() error {
 
 	server.SetupRoutes()
 
-	if shared.IsProduction() {
+	// Only a build with the "prod" tag embeds the frontend. Without it the API
+	// runs alone (dev uses the Vite server), so skip ServeUI rather than
+	// answering "/" with a 500.
+	if _, err := fs.Stat(frontendFS, "dist/index.html"); err == nil {
 		if err := server.ServeUI(frontendFS); err != nil {
 			return fmt.Errorf("serve ui: %w", err)
 		}
+	} else {
+		logger.Infof("no embedded frontend in this build; serving the API only")
 	}
 
 	if err := server.Run(listenAddr); err != nil {

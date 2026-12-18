@@ -52,7 +52,8 @@ colliding with each other.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AVENUE_TEST_BASE_URL` | `http://localhost:8080` | Base URL of the server under test. |
-| `AVENUE_TEST_EMAIL` / `AVENUE_TEST_PASSWORD` | *(none)* | Credentials to log in with. If unset and the server has `REGISTRATION_ENABLED=true` (docker-compose's dev config does), tests instead register a fresh throwaway account per run. If unset and registration is disabled, tests fall back to the seeded root user (`root@gmail.com` / `password`, or whatever `ROOT_USER_EMAIL`/`ROOT_USER_PASSWORD` were set to). |
+| `AVENUE_TEST_EMAIL` / `AVENUE_TEST_PASSWORD` | *(none)* | Credentials to log in with. If unset and the server has `REGISTRATION_ENABLED=true` (docker-compose's dev config does), tests instead register a fresh throwaway account per run. If unset and registration is disabled, tests fall back to `root@gmail.com` / `password`. These are the `APP_ENV=dev` root defaults, not the server's values: the test process does not read the server's `ROOT_USER_EMAIL`/`ROOT_USER_PASSWORD`. Set these variables to match a non-dev server, such as compose's `admin@example.com` / `password`. |
+| `AVENUE_TEST_ADMIN_EMAIL` / `AVENUE_TEST_ADMIN_PASSWORD` | `root@gmail.com` / `password` | Admin account for the tests that need one. |
 
 ## Adding tests
 

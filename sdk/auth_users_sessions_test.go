@@ -49,13 +49,13 @@ func TestAuthUsersSessionsRequests(t *testing.T) {
 			wantBody: `{"email":"a@example.com","password":"password1"}`,
 		},
 		{
-			name: "login mobile",
+			name: "login cli",
 			call: func(c *Client) error {
-				_, err := c.LoginMobile(http.Header{}, LoginRequest{Email: "a@example.com", Password: "password1"})
+				_, err := c.Login(http.Header{}, LoginRequest{Email: "a@example.com", Password: "password1", ClientType: LoginClientTypeCLI})
 				return err
 			},
-			wantMethod: http.MethodPost, wantPath: "/login-mobile",
-			wantBody: `{"email":"a@example.com","password":"password1"}`,
+			wantMethod: http.MethodPost, wantPath: "/login",
+			wantBody: `{"email":"a@example.com","password":"password1","clientType":"cli"}`,
 		},
 		{
 			name:       "logout",

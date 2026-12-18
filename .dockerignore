@@ -3,15 +3,20 @@
 .env
 node_modules
 
+# Host-side build output and local data. The image builds its own frontend
+# and must not pick up a stale host dist/, a host-built api binary, or
+# database files and user uploads.
+dist/
+api
+db-data/
+uploads/
+
 # Exclude avenuectl temp folder
 avenuectl/temp/
 
 # Optional: exclude temp folders elsewhere
 tmp/
 persist/tmp/
-
-# Node_modules, frontend build (if copied in backend)
-node_modules/
 
 # Logs
 *.log

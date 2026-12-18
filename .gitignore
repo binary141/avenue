@@ -147,3 +147,4 @@ uploads/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+db-data/

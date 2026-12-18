@@ -1,15 +1,21 @@
+# Local development stack. Do not deploy this file as-is: it sets dev-only
+# settings (APP_ENV=dev, default credentials, open registration).
+#
+# `docker compose up` also loads docker-compose.override.yml, which mounts the
+# source tree for hot reload. To run the production-style image instead:
+#   DOCKERFILE=Dockerfile BACKEND_TARGET=final docker compose -f docker-compose.yml up -d --build
 services:
   backend:
-    # Dockerfile.local has the live-dev stage (air hot reload); set DOCKERFILE=Dockerfile and BACKEND_TARGET=final for a prod-like build
+    # Dockerfile.local has the live-dev stage (air hot reload).
     build:
       context: ./
       dockerfile: "${DOCKERFILE:-Dockerfile.local}"
-      target: "${BACKEND_TARGET:-live-dev}"  # defaults to live-dev
-    # Tag given to the image built above (override with BACKEND_IMAGE)
-    image: "${BACKEND_IMAGE:-binary141/avenue:latest}"
+      target: "${BACKEND_TARGET:-live-dev}"
+    # Dev builds get their own tag so they don't replace binary141/avenue:latest,
+    # which `make build-image` produces (override with BACKEND_IMAGE).
+    image: "${BACKEND_IMAGE:-avenue-backend-dev:latest}"
 
     volumes:
-      - ./:/app:rw
       - ./uploads:/avenue/uploads
     ports:
       - "8080:8080"
@@ -41,11 +47,16 @@ services:
       AWS_SECRET_ACCESS_KEY:  ${AWS_SECRET_ACCESS_KEY:-}
       GLOBAL_EMAIL_TO:  ${GLOBAL_EMAIL_TO:-}
 
-      ALLOWED_ORIGINS:  ${ALLOWED_ORIGINS:-}
+      # The Vite dev server (npm run dev) runs on :5173 and calls this API,
+      # so it must be allowed. Override to match your frontend origin.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
       PUBLIC_BASE_URL:  ${PUBLIC_BASE_URL:-}
 
   postgres:
     image: postgres:16.3
+    # Bind mount, so data is at ./db-data/data on the host. The path is the
+    # parent of PGDATA, which is what existing dev databases were created with;
+    # changing it would make them look empty.
     volumes:
       - ./db-data:/var/lib/postgresql
     environment:
@@ -54,7 +65,3 @@ services:
       POSTGRES_DB: avenue
     ports:
       - "127.0.0.1:5432:5432"
-
-volumes:
-  db-data:
-

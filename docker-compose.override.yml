@@ -1,0 +1,7 @@
+# Dev-only: merged automatically by `docker compose up`. Mounts the source tree
+# over the image so air reloads on change. Skip it with `-f docker-compose.yml`
+# to run the image exactly as built.
+services:
+  backend:
+    volumes:
+      - ./:/app:rw

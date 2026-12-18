@@ -27,7 +27,7 @@ build-api-prod:
 build-ui:
 	npm run build-prod
 
-build-image: build-ui
+build-image:
 	docker build --target final -t binary141/avenue:latest .
 
 deadcode:

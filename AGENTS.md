@@ -9,12 +9,12 @@ A Go (gin) backend with a Vue 3 + TypeScript frontend, deployed with Docker. The
 - `make up-d` - Start the development environment with docker compose
 - `make up-d-build` - Start with build (rebuilds images; uses `Dockerfile.local` and the `live-dev` stage by default)
 - `make down` - Stop the development environment
-- `make run` - Run the Go backend directly without Docker (`go run .`)
+- `make run` - Run the Go backend directly without Docker (`go run .`). No `prod` tag, so the frontend is not embedded and only the API is served (use `npm run dev` for the UI)
 - `make lint` - Run linter (golangci-lint)
 - `make build-api` - Build the Go API binary
 - `make build-api-prod` - Build the Go API binary with the `prod` tag (embeds the built frontend)
 - `make build-ui` - Build the frontend
-- `make build-image` - Build the frontend, then the production Docker image (`binary141/avenue:latest`)
+- `make build-image` - Build the production Docker image (`binary141/avenue:latest`); the Dockerfile builds the frontend itself
 
 ## Environment Variables
 Defaults below are the ones in code. `README.md` has the full table with descriptions.
@@ -55,10 +55,10 @@ Go module `avenue/backend`, rooted at the repository root:
 - `logger/` - slog-based logger
 - `src/`, `public/`, `index.html`, `vite.config.ts` - Vue 3 frontend (Vite)
 - `api-tests/` - Integration tests for backend API
-- `docker-compose.yml`, `Dockerfile`, `Dockerfile.local` - Dev/prod environments (`Dockerfile.local` has the `live-dev` hot-reload stage)
+- `docker-compose.yml`, `docker-compose.override.yml`, `Dockerfile`, `Dockerfile.local` - Dev/prod environments. `docker-compose.yml` is dev-only; the override (auto-loaded) adds the source mount for hot reload. `Dockerfile.local` has the `live-dev` hot-reload stage; `Dockerfile` builds the frontend and the `prod` binary
 
 ## Key Endpoints
-Defined in `handlers/http.go`. Public (no session): `/ping`, `/login`, `/login-mobile`, `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, and share links under `/api/share/:token` and `/api/share/folder/:token/...`.
+Defined in `handlers/http.go`. Public (no session): `/ping`, `/login` (takes `clientType`: `web` by default, `mobile`, or `cli`), `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, and share links under `/api/share/:token` and `/api/share/folder/:token/...`.
 
 Authenticated, under `/v1`:
 - `/v1/file`, `/v1/file/:fileID`, `/v1/files/...` (zip, bulk-delete/restore/move) - Files
@@ -84,4 +84,4 @@ Authenticated, under `/v1`:
 - The application requires an active PostgreSQL database to run
 - File uploads are stored in the directory specified by `UPLOAD_DIR`
 - The root admin user is created on first boot or can be reset with `ROOT_USER_RESET=true`
-- Docker volumes are used for persistent storage of uploads and database data
+- Dev compose uses bind mounts for persistent storage: `./uploads` and `./db-data` (Postgres data at `./db-data/data`). The production image expects a volume at `/avenue/uploads`

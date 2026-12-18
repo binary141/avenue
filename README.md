@@ -43,11 +43,21 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 
 ### With Docker (development)
 
+`docker-compose.yml` is for local development only. It sets `APP_ENV=dev`, default database and root credentials, and open registration, so don't deploy it as-is.
+
 ```sh
 make up-d          # start the stack with docker compose
 make up-d-build    # rebuild images and start
 make down          # stop the stack
 ```
+
+The compose stack runs the API on `http://localhost:8080` and PostgreSQL on `127.0.0.1:5432`. It does not serve the web app. Run the frontend separately:
+
+```sh
+npm run dev        # Vite dev server on http://localhost:5173
+```
+
+Compose allows `http://localhost:5173` through CORS by default. Set `ALLOWED_ORIGINS` to change that. Source is mounted for hot reload through `docker-compose.override.yml`. To run the image as it is built (no source mount), use `docker compose -f docker-compose.yml`, with `DOCKERFILE=Dockerfile BACKEND_TARGET=final` to pick the production stage.
 
 ### Without Docker
 
@@ -57,13 +67,26 @@ Requires a running PostgreSQL database and the environment variables described b
 make run           # run the API directly (go run .)
 ```
 
+`make run` builds without the `prod` tag, so it does not embed the frontend. Only the API is served; use `npm run dev` for the UI. To serve the UI from the API binary, run `make build-ui` and then `make build-api-prod` (the `prod` tag embeds `dist/`, so it fails without a frontend build), then run `./api`.
+
 ### Production image
 
 ```sh
-make build-image   # builds the frontend, then the production image (binary141/avenue:latest)
+make build-image   # builds the production image (binary141/avenue:latest)
 ```
 
-The production build embeds the compiled frontend in the API binary.
+The image builds the frontend and embeds it in the API binary, so no host-side frontend build is needed. Running it needs the database and root credentials, and a persistent uploads volume:
+
+```sh
+docker run -d -p 8080:8080 \
+  -e DB_HOST=... -e DB_USER=... -e DB_PASSWORD=... -e DB_DATABASE=avenue \
+  -e ROOT_USER_EMAIL=... -e ROOT_USER_PASSWORD=... \
+  -e ALLOWED_ORIGINS=https://files.example.com \
+  -v avenue-uploads:/avenue/uploads \
+  binary141/avenue:latest
+```
+
+Inside the image `UPLOAD_DIR` is `/avenue/uploads`, which the entrypoint creates and owns for `PUID:PGID` (default `1000:1000`). Mount a volume there so uploads survive container replacement.
 
 ## Configuration
 
@@ -123,7 +146,7 @@ Each value is the number of attempts allowed in a fixed window. Values below `1`
 
 ### Email (AWS SES)
 
-Email is optional, but password resets and invites require it.
+Email is optional. Password reset emails require it. When an admin creates a user with an invite email, the request fails with `503` unless `PUBLIC_BASE_URL` or `ALLOWED_ORIGINS` gives a base URL for the link. The email itself is sent through SES, so it is only delivered when the sender is configured. Without an invite email, the admin must set the new user's password when creating them.
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -154,7 +177,8 @@ The web app is a Vue 3 and TypeScript single-page app built with Vite.
 ```sh
 npm install        # install dependencies
 npm run dev        # start the dev server with hot reload
-npm run build      # type-check and build for production
+npm run build      # type-check, then a production build into dist/
+npm run build-prod # production build into dist/ without the type-check (used by make build-ui and the image)
 npm run lint       # lint with ESLint
 ```
 

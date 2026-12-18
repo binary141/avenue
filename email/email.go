@@ -3,7 +3,7 @@ package email
 import (
 	"errors"
 
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/shared"
 )
 
 // Message represents an outbound email.

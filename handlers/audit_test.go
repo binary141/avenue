@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/audit"
+	"github.com/binary141/avenue/audit"
 )
 
 // fakeAuditor records events in memory. onRecord, when set, runs for each

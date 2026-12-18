@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 func TestFolderLinkPassword(t *testing.T) {

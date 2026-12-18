@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"avenue/backend/logger"
+	"github.com/binary141/avenue/logger"
 )
 
 //go:embed migrations/*.sql

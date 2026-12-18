@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"avenue/backend/logger"
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/sdk"
 )
 
 // CreateShareFolderLink stores a new folder link. passwordHash is the bcrypt

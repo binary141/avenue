@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"avenue/backend/db"
-	"avenue/backend/logger"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/shared"
 )
 
 const (

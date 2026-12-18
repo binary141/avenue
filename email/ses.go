@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"avenue/backend/shared"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
+	"github.com/binary141/avenue/shared"
 )
 
 // sesTimeout bounds each AWS call so a stalled connection can't hang a

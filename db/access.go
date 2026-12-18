@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // Access levels, as returned by the folder_access/file_access SQL functions

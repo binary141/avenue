@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"avenue/backend/logger"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/shared"
 )
 
 // Default attempts allowed per window; each can be overridden by the env var

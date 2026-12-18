@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // zipEntries reads a zip archive into a map from entry name to contents.

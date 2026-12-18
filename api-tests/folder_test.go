@@ -3,7 +3,7 @@ package apitests
 import (
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 func TestFolderLifecycle(t *testing.T) {

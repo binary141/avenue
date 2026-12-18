@@ -7,8 +7,8 @@ import (
 	"net"
 	"net/url"
 
-	"avenue/backend/logger"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/shared"
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"

@@ -44,7 +44,7 @@ Defaults below are the ones in code. `README.md` has the full table with descrip
 - `VITE_APP_API_URL` - API URL (default: http://localhost:8080/)
 
 ## Project Structure
-Go module `avenue/backend`, rooted at the repository root:
+Go module `github.com/binary141/avenue`, rooted at the repository root (one module, including `sdk/`, so the CLI can import it by version):
 - `main.go` - Entry point; sets up database, migrations, handlers, sweepers, and server
 - `handlers/` - gin HTTP handlers and route registration (`http.go`)
 - `db/` - Database connection, SQL migrations, and model/query functions

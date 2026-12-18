@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"avenue/backend/audit"
-	"avenue/backend/db"
-	"avenue/backend/logger"
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/audit"
+	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/sdk"
+	"github.com/binary141/avenue/shared"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/afero"

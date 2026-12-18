@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/shared"
 )
 
 func TestLogoutWithoutSessionClearsCookies(t *testing.T) {

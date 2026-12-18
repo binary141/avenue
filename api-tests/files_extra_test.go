@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // filesWorkspace creates a uniquely named folder owned by alice and returns

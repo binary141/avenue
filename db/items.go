@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/sdk"
+	"github.com/binary141/avenue/shared"
 )
 
 var (

@@ -6,9 +6,9 @@ import (
 	"mime"
 	"net/http"
 
-	"avenue/backend/db"
-	"avenue/backend/logger"
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/sdk"
 
 	"github.com/gin-gonic/gin"
 )

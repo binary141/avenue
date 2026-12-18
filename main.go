@@ -6,12 +6,12 @@ import (
 	"io/fs"
 	"os"
 
-	"avenue/backend/db"
-	"avenue/backend/email"
-	"avenue/backend/handlers"
-	"avenue/backend/logger"
-	"avenue/backend/shared"
-	"avenue/backend/sweeper"
+	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/email"
+	"github.com/binary141/avenue/handlers"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/shared"
+	"github.com/binary141/avenue/sweeper"
 )
 
 const listenAddr = ":8080"

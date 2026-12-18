@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // Link shares only exist when the server runs with ENABLE_FILE_SHARING and

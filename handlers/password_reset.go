@@ -10,11 +10,11 @@ import (
 	"net/http"
 	"strings"
 
-	"avenue/backend/db"
-	"avenue/backend/email"
-	"avenue/backend/logger"
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/email"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/sdk"
+	"github.com/binary141/avenue/shared"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/shared"
 
 	"github.com/gin-gonic/gin"
 )

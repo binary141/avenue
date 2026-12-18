@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/shared"
 )
 
 // The upload session sweeper's defaults decide how long a paused upload can

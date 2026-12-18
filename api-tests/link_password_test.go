@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // passwordHeader is the header set an anonymous caller sends with a link password.

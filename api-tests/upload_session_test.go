@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // testData returns size bytes of deterministic, non-zero content, filled a

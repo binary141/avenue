@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 
 	"github.com/gin-gonic/gin"
 )

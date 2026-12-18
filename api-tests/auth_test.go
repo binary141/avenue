@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 func TestLoginRejectsBadPassword(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/audit"
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/audit"
+	"github.com/binary141/avenue/sdk"
 )
 
 // auditEventsAt returns n events, newest first, one second apart, with IDs

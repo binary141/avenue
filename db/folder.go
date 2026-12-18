@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/sdk"
+	"github.com/binary141/avenue/shared"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"

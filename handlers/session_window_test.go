@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"avenue/backend/db"
+	"github.com/binary141/avenue/db"
 )
 
 func TestSessionWindow(t *testing.T) {

@@ -1,4 +1,4 @@
-module avenue/backend
+module github.com/binary141/avenue
 
 go 1.27.4
 

@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"time"
 
-	"avenue/backend/db"
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/sdk"
+	"github.com/binary141/avenue/shared"
 
 	"github.com/gin-gonic/gin"
 )

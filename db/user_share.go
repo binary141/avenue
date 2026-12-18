@@ -3,7 +3,7 @@ package db
 import (
 	"fmt"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // UpsertUserShare grants granteeID the given role ("viewer" or "editor") on

@@ -7,8 +7,8 @@ import (
 	"math/big"
 	"time"
 
-	"avenue/backend/logger"
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/logger"
+	"github.com/binary141/avenue/sdk"
 )
 
 const charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"

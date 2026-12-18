@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 func TestFileLifecycle(t *testing.T) {

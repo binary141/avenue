@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 func TestFolderLinkEditAccessSettings(t *testing.T) {

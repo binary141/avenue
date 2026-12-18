@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"avenue/backend/logger"
+	"github.com/binary141/avenue/logger"
 )
 
 type cookieStr string

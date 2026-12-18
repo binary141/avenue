@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // The admin-only canLogin flag on PATCH /v1/user/:userID. Each subtest builds

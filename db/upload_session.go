@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 
 	"github.com/google/uuid"
 )

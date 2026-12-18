@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // wantStatus fails the test unless err is an *sdk.APIError with the given

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 // rawGet performs a GET without the SDK. It is used only where the SDK cannot

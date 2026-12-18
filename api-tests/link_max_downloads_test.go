@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"avenue/backend/sdk"
+	"github.com/binary141/avenue/sdk"
 )
 
 func TestFileLinkMaxDownloads(t *testing.T) {

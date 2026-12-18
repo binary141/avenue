@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"avenue/backend/sdk"
-	"avenue/backend/shared"
+	"github.com/binary141/avenue/sdk"
+	"github.com/binary141/avenue/shared"
 )
 
 func TestBuildBreadcrumbs(t *testing.T) {

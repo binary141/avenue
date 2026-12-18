@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"avenue/backend/db"
+	"github.com/binary141/avenue/db"
 
 	"github.com/gin-gonic/gin"
 )

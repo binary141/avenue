@@ -173,40 +173,32 @@ func TestRejectedChunkDoesNotCorruptRecordedBytes(t *testing.T) {
 func TestCompleteUploadRechecksQuota(t *testing.T) {
 	t.Parallel()
 	client, h, _ := authedUser(t)
-	adminH := uaAdmin(t, client)
-
-	profile, err := client.GetProfile(h)
-	if err != nil {
-		t.Fatalf("GetProfile: %v", err)
-	}
 	const quota = int64(10)
-	quotaValue := quota
-	update := sdk.UpdateProfileRequest{ID: profile.ID, Quota: &quotaValue}
-	if _, err := client.UpdateProfileByID(adminH, strconv.FormatInt(profile.ID, 10), update); err != nil {
-		t.Skipf("skipping: admin could not set the user's quota: %v", err)
-	}
+	setQuota(t, client, h, quota)
 
-	// Both sessions pass the quota check at init, since neither has used any.
 	data := bytes.Repeat([]byte("q"), int(quota))
-	var sessions [2]sdk.UploadSessionStatus
-	for i := range sessions {
-		sessions[i] = initUpload(t, client, h, uniqueName("quota-complete")+".bin", quota, "")
-		if _, err := client.UploadChunk(h, sessions[i].UploadID, 0, quota, quota, bytes.NewReader(data)); err != nil {
-			t.Fatalf("upload chunk %d: %v", i, err)
-		}
+	session := initUpload(t, client, h, uniqueName("quota-complete")+".bin", quota, "")
+	if _, err := client.UploadChunk(h, session.UploadID, 0, quota, quota, bytes.NewReader(data)); err != nil {
+		t.Fatalf("upload chunk: %v", err)
 	}
 
-	first, err := client.CompleteUpload(h, sessions[0].UploadID)
+	// The open session reserves the whole quota, so a second one can't start.
+	_, err := client.InitUpload(h, sdk.InitUploadRequest{Name: "second.bin", Size: quota})
+	wantStatus(t, "second InitUpload while the first reserves the quota", err, http.StatusUnprocessableEntity)
+
+	// A single-shot upload is checked against stored usage only, so it can
+	// still fill the quota before the chunked upload completes.
+	filled, err := client.UploadFile(h, uniqueName("quota-fill")+".bin", bytes.NewReader(data), "")
 	if err != nil {
-		t.Fatalf("first CompleteUpload: %v", err)
+		t.Fatalf("single-shot upload: %v", err)
 	}
-	cleanupFile(t, client, h, first.UUID)
+	cleanupFile(t, client, h, filled.UUID)
 
-	_, err = client.CompleteUpload(h, sessions[1].UploadID)
-	wantStatus(t, "second CompleteUpload past the quota", err, http.StatusUnprocessableEntity)
+	_, err = client.CompleteUpload(h, session.UploadID)
+	wantStatus(t, "CompleteUpload past the quota", err, http.StatusUnprocessableEntity)
 
 	// The refused upload's session is gone along with its blob.
-	_, err = client.GetUploadStatus(h, sessions[1].UploadID)
+	_, err = client.GetUploadStatus(h, session.UploadID)
 	wantStatus(t, "status of the refused upload", err, http.StatusNotFound)
 }
 

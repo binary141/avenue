@@ -9,6 +9,7 @@ import (
 	"github.com/binary141/avenue/sdk"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // ChunkRange is a byte range [Start, End) of a file that has already been
@@ -58,29 +59,105 @@ type UploadSession struct {
 	UpdatedAt     time.Time
 }
 
-// CreateUploadSession starts a new chunked upload and returns the session
-// (its ID is the future file UUID).
-func CreateUploadSession(userID int64, name, extension, parent string, totalSize int64) (*UploadSession, error) {
+// ErrUploadExceedsQuota is returned by CreateUploadSession when the upload
+// doesn't fit in the owner's remaining quota (after what other open uploads
+// have reserved), though some space is left.
+var ErrUploadExceedsQuota = errors.New("upload is larger than the remaining storage quota")
+
+// ErrTooManyUploadSessions is returned by CreateUploadSession when the
+// uploader already has the maximum number of unfinished uploads open.
+var ErrTooManyUploadSessions = errors.New("too many uploads in progress")
+
+// CreateUploadSession starts a new chunked upload by uploaderID into ownerID's
+// drive and returns the session (its ID is the future file UUID).
+//
+// The upload's totalSize is reserved against the owner's quota until it
+// completes or is cancelled or swept, so unfinished uploads can't together
+// take more disk than the quota allows: ErrQuotaExceeded when nothing is left,
+// ErrUploadExceedsQuota when this upload doesn't fit. An uploader may have at
+// most maxOpen sessions (ErrTooManyUploadSessions), which also bounds the disk
+// unfinished uploads can use for an owner with no quota.
+func CreateUploadSession(uploaderID, ownerID int64, name, extension, parent string, totalSize int64, maxOpen int) (*UploadSession, error) {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return nil, fmt.Errorf("unable to create upload session (uploaderID '%d'): %w", uploaderID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Locking the uploader and owner rows serializes concurrent inits that
+	// count against either of them. Locking in id order avoids deadlocks
+	// between two inits that lock the same pair.
+	var quota, used int64
+	rows, err := tx.Query(
+		`SELECT id, quota, space_used FROM users WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE`,
+		pq.Array([]int64{uploaderID, ownerID}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("unable to lock users for upload session (uploaderID '%d', ownerID '%d'): %w", uploaderID, ownerID, err)
+	}
+	ownerFound := false
+	for rows.Next() {
+		var id, q, u int64
+		if err := rows.Scan(&id, &q, &u); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("unable to lock users for upload session (uploaderID '%d', ownerID '%d'): %w", uploaderID, ownerID, err)
+		}
+		if id == ownerID {
+			ownerFound, quota, used = true, q, u
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("unable to lock users for upload session (uploaderID '%d', ownerID '%d'): %w", uploaderID, ownerID, err)
+	}
+	if !ownerFound {
+		return nil, sql.ErrNoRows
+	}
+
+	var open int
+	if err := tx.Get(&open, `SELECT COUNT(*) FROM upload_sessions WHERE user_id = $1`, uploaderID); err != nil {
+		return nil, fmt.Errorf("unable to count open upload sessions (uploaderID '%d'): %w", uploaderID, err)
+	}
+	if open >= maxOpen {
+		return nil, ErrTooManyUploadSessions
+	}
+
+	if quota != 0 {
+		var reserved int64
+		if err := tx.Get(&reserved, `SELECT COALESCE(SUM(total_size), 0) FROM upload_sessions WHERE owner_id = $1`, ownerID); err != nil {
+			return nil, fmt.Errorf("unable to sum reserved upload bytes (ownerID '%d'): %w", ownerID, err)
+		}
+		committed := used + reserved
+		if committed >= quota {
+			return nil, ErrQuotaExceeded
+		}
+		if totalSize > quota-committed {
+			return nil, ErrUploadExceedsQuota
+		}
+	}
+
 	s := UploadSession{
 		ID:        uuid.NewString(),
-		UserID:    userID,
+		UserID:    uploaderID,
 		Name:      name,
 		Extension: extension,
 		Parent:    parent,
 		TotalSize: totalSize,
 	}
-	err := DB.QueryRow(`
-		INSERT INTO upload_sessions (id, user_id, name, extension, parent, total_size)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	err = tx.QueryRow(`
+		INSERT INTO upload_sessions (id, user_id, owner_id, name, extension, parent, total_size)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING created_at, updated_at
-	`, s.ID, userID, name, extension, parent, totalSize).Scan(&s.CreatedAt, &s.UpdatedAt)
+	`, s.ID, uploaderID, ownerID, name, extension, parent, totalSize).Scan(&s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
-		return nil, fmt.Errorf("unable to create upload session (userID '%d', name '%s', extension '%s', parent '%s'): %w", userID, name, extension, parent, err)
+		return nil, fmt.Errorf("unable to create upload session (uploaderID '%d', name '%s', extension '%s', parent '%s'): %w", uploaderID, name, extension, parent, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("unable to create upload session (uploaderID '%d'): %w", uploaderID, err)
 	}
 	return &s, nil
 }
 
-// GetUploadSession fetches an upload session owned by userID.
 func GetUploadSession(id string, userID int64) (*UploadSession, error) {
 	var s UploadSession
 	err := DB.QueryRow(`

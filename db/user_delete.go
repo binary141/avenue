@@ -251,9 +251,11 @@ func PurgeUserRecord(id int64) ([]string, error) {
 		}
 	}
 
-	// upload_sessions has no ON DELETE for user_id, so it must go before the user.
+	// upload_sessions has no ON DELETE for user_id or owner_id, so the user's
+	// own uploads and other users' uploads into the user's drive must go
+	// before the user.
 	var uploadIDs []string
-	if err := tx.Select(&uploadIDs, `DELETE FROM upload_sessions WHERE user_id = $1 RETURNING id::text`, id); err != nil {
+	if err := tx.Select(&uploadIDs, `DELETE FROM upload_sessions WHERE $1 IN (user_id, owner_id) RETURNING id::text`, id); err != nil {
 		return nil, fmt.Errorf("unable to purge user (id '%d'): delete upload sessions: %w", id, err)
 	}
 

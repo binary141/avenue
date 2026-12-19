@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -118,4 +119,60 @@ func TestNormalizeEmailKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAllowLogin(t *testing.T) {
+	t.Parallel()
+
+	// The limiters are package-wide, so each case uses its own email and IPs.
+	exhaustPair := func(t *testing.T, email, ip string) {
+		t.Helper()
+		for i := range loginEmailLimiter.max {
+			if !allowLogin(email, ip) {
+				t.Fatalf("attempt %d from %s refused, want allowed", i+1, ip)
+			}
+		}
+		if allowLogin(email, ip) {
+			t.Fatalf("attempt past the limit from %s allowed, want refused", ip)
+		}
+	}
+
+	t.Run("failures from one IP don't lock the account out elsewhere", func(t *testing.T) {
+		t.Parallel()
+		email := "victim-one-ip@example.com"
+		exhaustPair(t, email, "10.1.0.1")
+
+		if !allowLogin(email, "10.1.0.2") {
+			t.Error("login from another IP refused after one IP hit its limit")
+		}
+	})
+
+	t.Run("a success clears that IP's count", func(t *testing.T) {
+		t.Parallel()
+		email := "typo@example.com"
+		ip := "10.2.0.1"
+		exhaustPair(t, email, ip)
+
+		loginSucceeded(email, ip)
+
+		if !allowLogin(email, ip) {
+			t.Error("login refused after a success cleared the count")
+		}
+	})
+
+	t.Run("many IPs together hit the account-wide limit", func(t *testing.T) {
+		t.Parallel()
+		email := "stuffed@example.com"
+		ipsToExhaust := loginAccountLimiter.max / loginEmailLimiter.max
+		for i := range ipsToExhaust {
+			exhaustPair(t, email, fmt.Sprintf("10.3.0.%d", i+1))
+		}
+
+		if allowLogin(email, "10.3.1.1") {
+			t.Error("login from a fresh IP allowed past the account-wide limit")
+		}
+		if !allowLogin("bystander@example.com", "10.3.1.1") {
+			t.Error("another account refused because of this one")
+		}
+	})
 }

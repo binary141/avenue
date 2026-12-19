@@ -19,6 +19,36 @@ func (c *Client) GetUsers(h http.Header) ([]User, error) {
 	return out, err
 }
 
+// GetDeletedUsers lists soft-deleted accounts that haven't been purged yet.
+// Requires an admin caller.
+func (c *Client) GetDeletedUsers(h http.Header) ([]User, error) {
+	var out []User
+	err := c.request(h, http.MethodGet, "/v1/users/deleted", nil, &out)
+	return out, err
+}
+
+// DeleteUser soft-deletes a user and moves everything they own to the trash.
+// The account is purged after 14 days unless an admin restores it first.
+// Requires an admin caller.
+func (c *Client) DeleteUser(h http.Header, userID int64) error {
+	return c.request(h, http.MethodDelete, fmt.Sprintf("/v1/users/%d", userID), nil, nil)
+}
+
+// PurgeUser permanently deletes a soft-deleted user now, instead of after the
+// retention period. The files and folders are removed in the background; the
+// server responds 202 once the purge has started. Requires an admin caller.
+func (c *Client) PurgeUser(h http.Header, userID int64) error {
+	return c.request(h, http.MethodDelete, fmt.Sprintf("/v1/users/%d/purge", userID), nil, nil)
+}
+
+// RestoreUser brings a soft-deleted user back, along with the files and folders
+// that their deletion trashed. Requires an admin caller.
+func (c *Client) RestoreUser(h http.Header, userID int64) (User, error) {
+	var out User
+	err := c.request(h, http.MethodPost, fmt.Sprintf("/v1/user/%d/restore", userID), nil, &out)
+	return out, err
+}
+
 // CreateUser creates a new user account. Requires an admin caller. Returns
 // the full, refreshed user list.
 func (c *Client) CreateUser(h http.Header, req CreateUserRequest) ([]User, error) {

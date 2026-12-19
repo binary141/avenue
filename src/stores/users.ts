@@ -104,6 +104,42 @@ export const useUsersStore = defineStore('users', () => {
     return response;
     }
 
+    async function getDeletedUsers() {
+        const response = await api({
+            url: "v1/users/deleted",
+            method: "GET",
+        });
+
+        return response;
+    }
+
+    async function deleteUser(id: number) {
+        const response = await api({
+            url: `v1/users/${id}`,
+            method: "DELETE",
+        });
+
+        return response;
+    }
+
+    async function purgeUser(id: number) {
+        const response = await api({
+            url: `v1/users/${id}/purge`,
+            method: "DELETE",
+        });
+
+        return response;
+    }
+
+    async function restoreUser(id: number) {
+        const response = await api({
+            url: `v1/user/${id}/restore`,
+            method: "POST",
+        });
+
+        return response;
+    }
+
     async function pullMe() {
         userData.value.loading = true;
         // TODO: Update url based on API endpoint
@@ -146,6 +182,10 @@ export const useUsersStore = defineStore('users', () => {
     return {
         userData,
         getUsers,
+        getDeletedUsers,
+        deleteUser,
+        restoreUser,
+        purgeUser,
         createUser,
         loggedIn,
         fileSharingEnabled,

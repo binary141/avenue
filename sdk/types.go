@@ -67,6 +67,9 @@ type User struct {
 	Quota     int64     `json:"quota"`
 	SpaceUsed int64     `json:"spaceUsed"`
 	CreatedAt time.Time `json:"createdAt"`
+	// DeletedAt is set while the account is soft-deleted and awaiting purge.
+	// Nil means the account is live.
+	DeletedAt *time.Time `json:"deletedAt"`
 }
 
 // ShareLink is a file share link as listed to its creator. The password itself

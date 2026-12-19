@@ -57,6 +57,7 @@ func run() error {
 	sweeper.StartSessionSweeper()
 	sweeper.StartUploadSessionSweeper(server.FS())
 	sweeper.StartAuditSweeper()
+	sweeper.StartUserPurgeSweeper(server.FS())
 
 	server.SetupRoutes()
 

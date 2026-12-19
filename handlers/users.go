@@ -16,6 +16,7 @@ import (
 	"github.com/binary141/avenue/logger"
 	"github.com/binary141/avenue/sdk"
 	"github.com/binary141/avenue/shared"
+	"github.com/binary141/avenue/sweeper"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -339,6 +340,159 @@ func (s *Server) GetUsers(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, us)
+}
+
+// GetDeletedUsers lists soft-deleted accounts that the sweeper hasn't purged
+// yet, so an admin can restore them.
+func (s *Server) GetDeletedUsers(c *gin.Context) {
+	us, err := db.GetDeletedUsers()
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("list deleted users: %w", err))
+		return
+	}
+
+	c.JSON(http.StatusOK, us)
+}
+
+// DeleteUser soft-deletes an account and trashes everything it owns. The
+// sweeper purges the account after userPurgeRetention unless it's restored.
+func (s *Server) DeleteUser(c *gin.Context) {
+	var path struct {
+		UserID int64 `uri:"userID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	callerIDStr, err := shared.GetUserIDFromContext(c.Request.Context())
+	if err != nil {
+		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
+		return
+	}
+
+	caller, err := db.GetUserByIDStr(callerIDStr)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get caller: %w", err))
+		return
+	}
+	if path.UserID == caller.ID {
+		respond(c, http.StatusConflict, "", errors.New("you can't delete your own account"))
+		return
+	}
+
+	target, err := db.GetUserByID(path.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get target user: %w", err))
+		return
+	}
+
+	if target.IsAdmin {
+		hasOtherAdmins, err := db.HasOtherAdmins(target)
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "", fmt.Errorf("check for other admins: %w", err))
+			return
+		}
+		if !hasOtherAdmins {
+			respond(c, http.StatusConflict, "", errors.New("application requires at least one admin user"))
+			return
+		}
+	}
+
+	err = db.SoftDeleteUser(target.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "", errors.New("user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("delete user: %w", err))
+		return
+	}
+
+	// Sessions are revoked now rather than left valid, so they don't come back
+	// to life when the account is restored.
+	if err := db.DeleteSessionsForUser(target.ID); err != nil {
+		logger.Errorf("revoke sessions after user delete (id '%d'): %v", target.ID, err)
+	}
+
+	s.recordAudit(c, audit.UserDelete, map[string]any{"user_id": target.ID})
+	c.Status(http.StatusNoContent)
+}
+
+// PurgeUser permanently deletes a soft-deleted account now instead of waiting
+// for the sweeper. The files and folders are removed in the background, and the
+// account goes last, so the response is 202 while that runs.
+func (s *Server) PurgeUser(c *gin.Context) {
+	var path struct {
+		UserID int64 `uri:"userID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	target, err := db.GetDeletedUserByID(path.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "", errors.New("deleted user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get deleted user: %w", err))
+		return
+	}
+
+	adminID, err := requestUserIDInt(c)
+	if err != nil {
+		respond(c, http.StatusBadRequest, "", errors.New("user id not found"))
+		return
+	}
+
+	if !sweeper.StartUserPurge(s.fs, target.ID, adminID) {
+		respond(c, http.StatusConflict, "", errors.New("this user is already being permanently deleted"))
+		return
+	}
+
+	c.Status(http.StatusAccepted)
+}
+
+// RestoreUser brings a soft-deleted account back, along with the files and
+// folders its deletion trashed.
+func (s *Server) RestoreUser(c *gin.Context) {
+	var path struct {
+		UserID int64 `uri:"userID" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", err)
+		return
+	}
+
+	if sweeper.IsPurging(path.UserID) {
+		respond(c, http.StatusConflict, "", errors.New("this user is being permanently deleted and can't be restored"))
+		return
+	}
+
+	err := db.RestoreUser(path.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "", errors.New("deleted user not found"))
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("restore user: %w", err))
+		return
+	}
+
+	u, err := db.GetUserByID(path.UserID)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", fmt.Errorf("get restored user: %w", err))
+		return
+	}
+
+	s.recordAudit(c, audit.UserRestore, map[string]any{"user_id": u.ID})
+	c.JSON(http.StatusOK, u)
 }
 
 func (s *Server) GetProfile(c *gin.Context) {

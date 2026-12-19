@@ -24,6 +24,9 @@ const (
 	UserLogin       EventType = "user.login"
 	UserLoginFailed EventType = "user.login_failed"
 	UserLogout      EventType = "user.logout"
+	UserDelete      EventType = "user.delete"
+	UserRestore     EventType = "user.restore"
+	UserPurge       EventType = "user.purge"
 
 	FileUpload   EventType = "file.upload"
 	FileDownload EventType = "file.download"
@@ -53,7 +56,7 @@ const (
 // eventTypes lists every type the module accepts. Keep it in step with the
 // seed rows in migration 0024.
 var eventTypes = []EventType{
-	UserLogin, UserLoginFailed, UserLogout,
+	UserLogin, UserLoginFailed, UserLogout, UserDelete, UserRestore, UserPurge,
 	FileUpload, FileDownload, FileRename, FileMove, FileDelete, FileRestore, FilePurge,
 	FolderCreate, FolderRename, FolderMove, FolderDelete, FolderRestore, FolderPurge,
 	ShareLinkCreate, ShareLinkUpdate, ShareLinkRevoke, ShareLinkAccess,

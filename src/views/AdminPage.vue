@@ -5,24 +5,39 @@
       <h1 class="text-2xl font-bold">Admin</h1>
 
       <AppButton
+        v-if="!showDeleted"
         @click="openCreateModal"
       >
         Create User
       </AppButton>
     </div>
 
+    <!-- Active and deleted users are separate lists -->
+    <div class="flex gap-2">
+      <AppButton
+        size="sm"
+        :variant="showDeleted ? 'secondary' : 'primary'"
+        @click="setView(false)"
+      >
+        Users
+      </AppButton>
+      <AppButton
+        size="sm"
+        :variant="showDeleted ? 'primary' : 'secondary'"
+        @click="setView(true)"
+      >
+        Deleted users
+      </AppButton>
+    </div>
+
+    <ErrorMessage :msg="listError" @clear="listError = ''" />
+    <SuccessMessage :msg="listSuccess" @clear="listSuccess = ''" />
+
     <!-- Users Table -->
     <div class="admin-table-scroll">
       <table class="admin-table min-w-full rounded-lg overflow-hidden">
         <colgroup>
-          <col style="width: 6%;" />
-          <col style="width: 12%;" />
-          <col style="width: 12%;" />
-          <col style="width: 24%;" />
-          <col style="width: 8%;" />
-          <col style="width: 12%;" />
-          <col style="width: 12%;" />
-          <col style="width: 14%;" />
+          <col v-for="(width, index) in columnWidths" :key="index" :style="{ width }" />
         </colgroup>
         <thead class="admin-table-head">
           <tr>
@@ -33,6 +48,7 @@
             <th class="px-4 py-2 text-left">Admin</th>
             <th class="px-4 py-2 text-left sortable-header" @click="toggleSort('spaceUsed')">Storage Used{{ sortIndicator('spaceUsed') }}</th>
             <th class="px-4 py-2 text-left sortable-header" @click="toggleSort('quota')">Quota{{ sortIndicator('quota') }}</th>
+            <th v-if="showDeleted" class="px-4 py-2 text-left">Deleted</th>
             <th class="px-4 py-2 text-left">Actions</th>
           </tr>
         </thead>
@@ -68,14 +84,43 @@
             <td class="px-4 py-2 admin-table-cell">
               {{ formatQuota(user.quota) }}
             </td>
+            <td v-if="showDeleted" class="px-4 py-2 admin-table-cell">
+              {{ formatDeletedAt(user.deletedAt) }}
+            </td>
             <td class="px-4 py-2 admin-table-cell">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                @click="() => { emit('close-menu'); openEditModal(user) }"
-              >
-                Edit
-              </AppButton>
+              <div v-if="showDeleted" class="flex gap-2">
+                <AppButton
+                  variant="secondary"
+                  size="sm"
+                  @click="restoreUser(user)"
+                >
+                  Restore
+                </AppButton>
+                <AppButton
+                  variant="danger"
+                  size="sm"
+                  @click="purgeUser(user)"
+                >
+                  Delete now
+                </AppButton>
+              </div>
+              <div v-else class="flex gap-2">
+                <AppButton
+                  variant="secondary"
+                  size="sm"
+                  @click="() => { emit('close-menu'); openEditModal(user) }"
+                >
+                  Edit
+                </AppButton>
+                <AppButton
+                  v-if="user.id !== usersStore.userData.data.id"
+                  variant="danger"
+                  size="sm"
+                  @click="deleteUser(user)"
+                >
+                  Delete
+                </AppButton>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -256,6 +301,11 @@ import ErrorMessage from './components/ErrorMessage.vue'
 import SuccessMessage from './components/SuccessMessage.vue'
 import type { User } from '@/types/users'
 import api from '@/utils/api'
+import { confirm } from '@/composables/confirm'
+
+// How long a deleted account waits before it's purged. Matches
+// userPurgeRetention in sweeper/user_sweeper.go.
+const ACCOUNT_RETENTION_DAYS = 14
 
 // Undefined under `npm run dev`, where the Docker build arg isn't set.
 const appVersion = import.meta.env.VITE_APP_VERSION || 'dev'
@@ -264,6 +314,9 @@ const usersStore = useUsersStore()
 const emit = defineEmits(['close-menu'])
 
 const usersList = ref<User[]>([])
+const showDeleted = ref(false)
+const listError = ref('')
+const listSuccess = ref('')
 const showModal = ref(false)
 const modalMode = ref<'create' | 'edit'>('create')
 const editingUserId = ref<number | null>(null)
@@ -290,6 +343,14 @@ function sortIndicator(column: SortableUserColumn) {
   if (sortColumn.value !== column) return ''
   return sortDir.value === 'asc' ? ' ↑' : ' ↓'
 }
+
+// Column widths in percent. The deleted view has one more column, so the
+// others shrink to keep the table within its width.
+const columnWidths = computed(() =>
+  showDeleted.value
+    ? ['5%', '9%', '9%', '15%', '7%', '12%', '9%', '12%', '22%']
+    : ['6%', '11%', '11%', '21%', '8%', '12%', '12%', '19%']
+)
 
 const sortedUsersList = computed(() => {
   const list = usersList.value.slice()
@@ -338,6 +399,11 @@ function formatQuota(bytes?: number) {
   if (!bytes || bytes <= 0) return 'Unlimited'
 
   return formatBytes(bytes)
+}
+
+function formatDeletedAt(iso: string | null) {
+  if (!iso) return ''
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 function formatBytes(bytes?: number) {
@@ -402,6 +468,61 @@ function closeModal() {
   resetEmailSuccess.value = ''
 }
 
+function setView(deleted: boolean) {
+  showDeleted.value = deleted
+  listError.value = ''
+  listSuccess.value = ''
+  fetchUsers()
+}
+
+async function deleteUser(user: User) {
+  const ok = await confirm({
+    title: 'Delete user',
+    message: `Delete ${user.email}? All of their files and folders will be deleted. The account can be restored from the Deleted users list for ${ACCOUNT_RETENTION_DAYS} days, after which it and its files are removed permanently.`,
+    confirmLabel: 'Delete user',
+    danger: true,
+  })
+  if (!ok) return
+
+  listError.value = ''
+  const res = await usersStore.deleteUser(user.id)
+  if (!res.ok) {
+    listError.value = res.body?.error ?? 'Failed to delete user.'
+    return
+  }
+  await fetchUsers()
+}
+
+async function restoreUser(user: User) {
+  listError.value = ''
+  listSuccess.value = ''
+  const res = await usersStore.restoreUser(user.id)
+  if (!res.ok) {
+    listError.value = res.body?.error ?? 'Failed to restore user.'
+    return
+  }
+  await fetchUsers()
+}
+
+async function purgeUser(user: User) {
+  const ok = await confirm({
+    title: 'Delete user now',
+    message: `Permanently delete ${user.email} now? Their files and folders will be removed right away and can't be recovered. This starts in the background and the account drops off this list when it finishes.`,
+    confirmLabel: 'Delete now',
+    danger: true,
+  })
+  if (!ok) return
+
+  listError.value = ''
+  listSuccess.value = ''
+  const res = await usersStore.purgeUser(user.id)
+  if (!res.ok) {
+    listError.value = res.body?.error ?? 'Failed to delete user.'
+    return
+  }
+  listSuccess.value = `Deleting ${user.email} in the background. Reopen this list to see when it's done.`
+}
+
 async function sendResetEmail() {
   if (editingUserId.value === null) return
   resetEmailError.value = ''
@@ -463,7 +584,9 @@ async function submitUser() {
 }
 
 async function fetchUsers() {
-  const res = await usersStore.getUsers()
+  const res = showDeleted.value
+    ? await usersStore.getDeletedUsers()
+    : await usersStore.getUsers()
   if (!res.ok) return
   usersList.value = res.body
 }

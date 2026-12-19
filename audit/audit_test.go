@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,26 +87,34 @@ func TestListRejectsBadFilter(t *testing.T) {
 }
 
 // TestEventTypesMatchSeededRows keeps the Go constants and the seed rows in
-// migration 0024 from drifting apart: a constant with no row fails every insert
-// of that type on the foreign key.
+// the migrations from drifting apart: a constant with no row fails every insert
+// of that type on the foreign key. Seeds may be spread over several migrations.
 func TestEventTypesMatchSeededRows(t *testing.T) {
 	t.Parallel()
-	migration, err := os.ReadFile("../db/migrations/0024_create_audit_events.sql")
+	migrations, err := filepath.Glob("../db/migrations/*.sql")
 	if err != nil {
-		t.Fatalf("read audit migration: %v", err)
+		t.Fatalf("list migrations: %v", err)
 	}
-	seeded := regexp.MustCompile(`\('([a-z_.]+)'\)`).FindAllStringSubmatch(string(migration), -1)
 
 	var names []string
-	for _, m := range seeded {
-		names = append(names, m[1])
+	for _, path := range migrations {
+		migration, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", path, err)
+		}
+		if !strings.Contains(string(migration), "INSERT INTO audit_event_types") {
+			continue
+		}
+		for _, m := range regexp.MustCompile(`\('([a-z_.]+)'\)`).FindAllStringSubmatch(string(migration), -1) {
+			names = append(names, m[1])
+		}
 	}
 	if len(names) != len(eventTypes) {
-		t.Fatalf("migration seeds %d event types, Go constants define %d", len(names), len(eventTypes))
+		t.Fatalf("migrations seed %d event types, Go constants define %d", len(names), len(eventTypes))
 	}
 	for _, et := range eventTypes {
 		if !slices.Contains(names, string(et)) {
-			t.Errorf("event type %q has no seed row in migration 0024", et)
+			t.Errorf("event type %q has no seed row in any migration", et)
 		}
 	}
 }

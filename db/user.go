@@ -162,26 +162,45 @@ func IsUniqueEmail(email string) (bool, error) {
 }
 
 // UpdatePassword sets a new (already-hashed) password for the given user.
+// UpdatePassword sets the user's (already-hashed) password and, in the same
+// statement, deletes their outstanding reset links, which would otherwise
+// still let whoever has one replace the new password.
 func UpdatePassword(userID int64, hashedPassword string) error {
-	_, err := DB.Exec(
-		`UPDATE users SET password=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`,
-		userID, hashedPassword,
-	)
+	_, err := DB.Exec(`
+		WITH updated AS (
+			UPDATE users SET password=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING id
+		)
+		DELETE FROM password_reset_tokens WHERE user_id IN (SELECT id FROM updated)
+	`, userID, hashedPassword)
 	if err != nil {
 		return fmt.Errorf("unable to update password (userID '%d'): %w", userID, err)
 	}
 	return nil
 }
 
-// CreatePasswordResetToken inserts a new password reset token for the user and returns the token UUID string.
+// CreatePasswordResetToken replaces the user's reset tokens with a new one
+// and returns it. Only its hash is stored, and only the newest link works.
 func CreatePasswordResetToken(userID int64) (string, error) {
-	var token string
-	err := DB.QueryRow(
-		`INSERT INTO password_reset_tokens (user_id) VALUES ($1) RETURNING token::text`,
-		userID,
-	).Scan(&token)
+	token := uuid.NewString()
+
+	tx, err := DB.Begin()
 	if err != nil {
-		return token, fmt.Errorf("unable to create password reset token: %w", err)
+		return "", fmt.Errorf("unable to begin password reset token transaction (userID '%d'): %w", userID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
+		return "", fmt.Errorf("unable to delete old password reset tokens (userID '%d'): %w", userID, err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO password_reset_tokens (token_hash, user_id) VALUES ($1, $2)`,
+		HashToken(token), userID,
+	); err != nil {
+		return "", fmt.Errorf("unable to create password reset token (userID '%d'): %w", userID, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("unable to commit password reset token (userID '%d'): %w", userID, err)
 	}
 	return token, nil
 }
@@ -191,8 +210,7 @@ func CreatePasswordResetToken(userID int64) (string, error) {
 // update doesn't burn the token. Returns sql.ErrNoRows if the token is not
 // found or has expired, along with the user's ID on success.
 func ResetPasswordWithToken(token, hashedPassword string) (int64, error) {
-	// Tokens are UUIDs; anything else can't match and would otherwise surface
-	// as a Postgres type error, which isn't the caller's concern.
+	// Tokens are UUIDs, so anything else can't match; skip the query.
 	if _, err := uuid.Parse(token); err != nil {
 		return 0, sql.ErrNoRows
 	}
@@ -205,11 +223,16 @@ func ResetPasswordWithToken(token, hashedPassword string) (int64, error) {
 
 	var userID int64
 	err = tx.QueryRow(
-		`DELETE FROM password_reset_tokens WHERE token = $1 AND expires_at > now() RETURNING user_id`,
-		token,
+		`DELETE FROM password_reset_tokens WHERE token_hash = $1 AND expires_at > now() RETURNING user_id`,
+		HashToken(token),
 	).Scan(&userID)
 	if err != nil {
 		return 0, fmt.Errorf("unable to consume password reset token: %w", err)
+	}
+
+	// The password is being replaced, so any other link for it is stale.
+	if _, err := tx.Exec(`DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
+		return 0, fmt.Errorf("unable to delete other password reset tokens (userID '%d'): %w", userID, err)
 	}
 
 	res, err := tx.Exec(

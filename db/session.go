@@ -19,7 +19,7 @@ const (
 
 // sessionSelect is the column list and FROM/JOIN clause scanSession reads;
 // append a WHERE clause.
-const sessionSelect = `s.id, s.uuid, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
+const sessionSelect = `s.id, s.token_hash, s.expires_at, s.is_valid, s.user_id, s.created_at, COALESCE(s.user_agent,''), COALESCE(s.ip_address,''), st.name
 	FROM sessions s
 	JOIN session_types st ON st.id = s.session_type_id `
 
@@ -29,8 +29,12 @@ type rowScanner interface {
 }
 
 type Session struct {
-	ID         int64     `json:"id"`
-	SessionID  string    `json:"-"`
+	ID int64 `json:"id"`
+	// SessionID is the raw token the client authenticates with. Only its
+	// hash is stored, so it is set by CreateSession and empty when read back.
+	SessionID string `json:"-"`
+	// TokenHash is HashToken(SessionID), as stored.
+	TokenHash  string    `json:"-"`
 	ExpiresAt  int64     `json:"expiresAt"`
 	IsValid    bool      `json:"isValid"`
 	UserId     int64     `json:"userID"`
@@ -55,10 +59,10 @@ func CreateSession(userId int64, userAgent, ipAddress, clientType string, window
 	// The session_type_id subquery returns NULL for an unknown name, which the
 	// NOT NULL constraint rejects, so a bad clientType can't be stored.
 	err := DB.QueryRow(`
-		INSERT INTO sessions (uuid, expires_at, is_valid, user_id, user_agent, ip_address, session_type_id)
+		INSERT INTO sessions (token_hash, expires_at, is_valid, user_id, user_agent, ip_address, session_type_id)
 		VALUES ($1, $2, $3, $4, $5, $6, (SELECT id FROM session_types WHERE name = $7))
 		RETURNING id, created_at
-	`, s.SessionID, s.ExpiresAt, s.IsValid, s.UserId, s.UserAgent, s.IPAddress, s.ClientType).Scan(&s.ID, &s.CreatedAt)
+	`, HashToken(s.SessionID), s.ExpiresAt, s.IsValid, s.UserId, s.UserAgent, s.IPAddress, s.ClientType).Scan(&s.ID, &s.CreatedAt)
 	if err != nil {
 		return s, fmt.Errorf("unable to create session (userId '%d', clientType '%s'): %w", userId, clientType, err)
 	}
@@ -67,7 +71,7 @@ func CreateSession(userId int64, userAgent, ipAddress, clientType string, window
 
 func scanSession(row rowScanner) (Session, error) {
 	var s Session
-	err := row.Scan(&s.ID, &s.SessionID, &s.ExpiresAt, &s.IsValid, &s.UserId, &s.CreatedAt, &s.UserAgent, &s.IPAddress, &s.ClientType)
+	err := row.Scan(&s.ID, &s.TokenHash, &s.ExpiresAt, &s.IsValid, &s.UserId, &s.CreatedAt, &s.UserAgent, &s.IPAddress, &s.ClientType)
 	if err != nil {
 		return s, fmt.Errorf("unable to scan session: %w", err)
 	}
@@ -113,7 +117,7 @@ func DeleteSessionByIDForUser(id, userID int64) error {
 // database failures return an error, so callers can tell "log in again" from
 // "the database is down".
 func IsValidSession(token string) (Session, bool, error) {
-	s, err := scanSession(DB.QueryRow(`SELECT `+sessionSelect+` WHERE s.uuid = $1`, token))
+	s, err := scanSession(DB.QueryRow(`SELECT `+sessionSelect+` WHERE s.token_hash = $1`, HashToken(token)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, false, nil
 	}
@@ -136,7 +140,7 @@ func UpdateSession(session Session) error {
 }
 
 func DeleteSession(token string) error {
-	_, err := DB.Exec(`DELETE FROM sessions WHERE uuid=$1`, token)
+	_, err := DB.Exec(`DELETE FROM sessions WHERE token_hash=$1`, HashToken(token))
 	if err != nil {
 		return fmt.Errorf("unable to delete session: %w", err)
 	}
@@ -147,7 +151,7 @@ func DeleteSession(token string) error {
 // identified by exceptToken. Used to revoke other sessions on password change
 // while keeping the session that made the change logged in.
 func DeleteOtherSessions(userID int64, exceptToken string) error {
-	_, err := DB.Exec(`DELETE FROM sessions WHERE user_id=$1 AND uuid<>$2`, userID, exceptToken)
+	_, err := DB.Exec(`DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, HashToken(exceptToken))
 	if err != nil {
 		return fmt.Errorf("unable to delete other sessions (userID '%d'): %w", userID, err)
 	}

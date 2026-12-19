@@ -1,6 +1,6 @@
 # Frontend build. Built here so `docker build .` works without a host-side
 # `npm run build-prod`. The Node range matches package.json "engines".
-FROM node:22-alpine AS ui
+FROM node:26-alpine AS ui
 
 WORKDIR /ui
 

@@ -8,6 +8,11 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
+# The release workflow passes the git tag (e.g. v1.2.3). Vite inlines
+# VITE_APP_VERSION at build time, so the UI shows the version it was built from.
+# Declared after npm ci so changing the version doesn't reinstall dependencies.
+ARG VERSION=dev
+ENV VITE_APP_VERSION=${VERSION}
 RUN npm run build-prod
 
 # Go build with the frontend embedded (the "prod" build tag).

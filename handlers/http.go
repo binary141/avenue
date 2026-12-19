@@ -256,9 +256,7 @@ func (s *Server) checkSession(c *gin.Context, allowQueryToken bool) {
 
 	// keep the cookies' Max-Age in sync with the rolling session window,
 	// otherwise the browser drops them well before the session expires
-	maxAge := int(window.Seconds())
-	c.SetCookie(string(shared.USERCOOKIENAME), fmt.Sprint(session.UserId), maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
-	c.SetCookie(string(shared.SESSIONCOOKIENAME), token, maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
+	setSessionCookies(c, fmt.Sprint(session.UserId), token, int(window.Seconds()))
 
 	rc := c.Request.Context()
 
@@ -268,6 +266,41 @@ func (s *Server) checkSession(c *gin.Context, allowQueryToken bool) {
 	c.Request = c.Request.WithContext(newCtx)
 
 	c.Next()
+}
+
+// setSessionCookies writes the user and session cookies, or deletes them when
+// maxAge is negative. SameSite=Lax stops browsers from attaching them to
+// cross-site POST/PUT/PATCH/DELETE requests, so another site can't act as the
+// signed-in user (CSRF). Lax rather than Strict keeps a user signed in when
+// they follow a link into the app from elsewhere (e.g. an emailed share link).
+func setSessionCookies(c *gin.Context, userID, token string, maxAge int) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(string(shared.USERCOOKIENAME), userID, maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
+	c.SetCookie(string(shared.SESSIONCOOKIENAME), token, maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
+}
+
+// useCrossOriginProtection rejects cross-origin state-changing requests from
+// browsers (CSRF), on top of the SameSite cookie attribute. It relies on the
+// browser-set Sec-Fetch-Site and Origin headers, so same-origin requests and
+// non-browser clients (CLI, mobile, the sdk), which send neither, pass
+// unchanged. Origins in ALLOWED_ORIGINS (e.g. the Vite dev server) are trusted.
+// Safe methods (GET, HEAD, OPTIONS) are never blocked, so CORS preflights and
+// downloads are unaffected.
+func (s *Server) useCrossOriginProtection() {
+	cop := http.NewCrossOriginProtection()
+	for _, origin := range shared.GetEnvList(shared.ENVALLOWEDORIGINS) {
+		if err := cop.AddTrustedOrigin(origin); err != nil {
+			logger.Errorf("ALLOWED_ORIGINS entry '%s' is not a valid origin, not trusting it for cross-origin requests: %v", origin, err)
+		}
+	}
+
+	s.router.Use(func(c *gin.Context) {
+		if err := cop.Check(c.Request); err != nil {
+			respond(c, http.StatusForbidden, "", err)
+			return
+		}
+		c.Next()
+	})
 }
 
 func (s *Server) fileSharingRequired(c *gin.Context) {
@@ -312,7 +345,9 @@ func (s *Server) useCORS() {
 }
 
 func (s *Server) SetupRoutes() {
+	// CORS first so preflights are answered before the origin check runs.
 	s.useCORS()
+	s.useCrossOriginProtection()
 
 	unsecuredRouter := s.router.Group("")
 

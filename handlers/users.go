@@ -100,9 +100,7 @@ func (s *Server) Login(c *gin.Context) {
 	}
 
 	if clientType == db.ClientTypeWeb {
-		maxAge := int(window.Seconds())
-		c.SetCookie(string(shared.USERCOOKIENAME), strconv.FormatInt(u.ID, 10), maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
-		c.SetCookie(string(shared.SESSIONCOOKIENAME), session.SessionID, maxAge, "/", COOKIEDOMAIN, COOKIESECURE, true)
+		setSessionCookies(c, strconv.FormatInt(u.ID, 10), session.SessionID, int(window.Seconds()))
 	}
 
 	s.recordAudits(audit.Event{
@@ -140,12 +138,12 @@ func (s *Server) authorize(email, password string) (sdk.User, error) {
 }
 
 func (s *Server) Logout(c *gin.Context) {
-	c.SetCookie(string(shared.USERCOOKIENAME), "", -1, "/", COOKIEDOMAIN, COOKIESECURE, true)
-	c.SetCookie(string(shared.SESSIONCOOKIENAME), "", -1, "/", COOKIEDOMAIN, COOKIESECURE, true)
+	const deleteCookie = -1
+	setSessionCookies(c, "", "", deleteCookie)
 
-	// sessionCheck (required by the secured route this handler is mounted on)
-	// authenticates via the Authorization header, not the ambient cookie, so
-	// logging out can't be triggered cross-site.
+	// sessionCheck also accepts the ambient session cookie, so a cross-site
+	// logout is stopped by the SameSite cookie attribute and the cross-origin
+	// check in SetupRoutes, not by this handler.
 	sessID, err := shared.GetSessionIDFromContext(c.Request.Context())
 	if err != nil {
 		c.Status(http.StatusOK)

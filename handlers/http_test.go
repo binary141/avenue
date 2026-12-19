@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/binary141/avenue/sdk"
@@ -263,6 +264,109 @@ func TestSetupRoutesPublicAndSecuredRoutes(t *testing.T) {
 			s.router.ServeHTTP(w, httptest.NewRequest(tt.method, tt.path, nil))
 			if w.Code != tt.wantStatus {
 				t.Errorf("%s %s status = %d, want %d", tt.method, tt.path, w.Code, tt.wantStatus)
+			}
+		})
+	}
+}
+
+// A cross-site request must be refused (403) before it reaches the session
+// check, while same-origin browsers, trusted origins and non-browser clients
+// fall through to the session check (401 here, as no session is sent). With
+// ALLOWED_ORIGINS empty no CORS middleware is installed, so that config is the
+// one that proves the cross-origin check itself does the blocking.
+// Not parallel: t.Setenv mutates process environment.
+func TestSetupRoutesRejectsCrossOriginWrites(t *testing.T) {
+	const (
+		allowed = "http://allowed.example"
+		evil    = "http://evil.example"
+		// httptest.NewRequest addresses requests to this host.
+		sameOrigin = "http://example.com"
+	)
+
+	type crossOriginCase struct {
+		name          string
+		method        string
+		path          string
+		origin        string
+		secFetchSite  string
+		wantForbidden bool
+	}
+
+	tests := []crossOriginCase{
+		{name: "cross-site browser POST", method: http.MethodPost, path: "/v1/logout", origin: evil, secFetchSite: "cross-site", wantForbidden: true},
+		{name: "cross-site POST from a browser without Sec-Fetch-Site", method: http.MethodPost, path: "/v1/logout", origin: evil, wantForbidden: true},
+		{name: "cross-site POST from an opaque origin", method: http.MethodPost, path: "/v1/logout", origin: "null", wantForbidden: true},
+		{name: "cross-site DELETE", method: http.MethodDelete, path: "/v1/file/abc", origin: evil, secFetchSite: "cross-site", wantForbidden: true},
+		{name: "cross-site POST to a public route", method: http.MethodPost, path: "/login", origin: evil, secFetchSite: "cross-site", wantForbidden: true},
+		{name: "same-origin browser POST", method: http.MethodPost, path: "/v1/logout", origin: sameOrigin, secFetchSite: "same-origin"},
+		{name: "same-origin POST without Sec-Fetch-Site", method: http.MethodPost, path: "/v1/logout", origin: sameOrigin},
+		{name: "non-browser client POST", method: http.MethodPost, path: "/v1/logout"},
+		{name: "cross-site GET is not blocked", method: http.MethodGet, path: "/v1/ping", secFetchSite: "cross-site"},
+	}
+
+	for _, origins := range []string{"", allowed} {
+		t.Run("ALLOWED_ORIGINS="+origins, func(t *testing.T) {
+			s := newRoutedServer(t, origins)
+
+			cases := tests
+			if origins != "" {
+				cases = append(slices.Clone(cases), crossOriginCase{name: "trusted origin POST", method: http.MethodPost, path: "/v1/logout", origin: allowed, secFetchSite: "same-site"})
+			}
+
+			for _, tt := range cases {
+				t.Run(tt.name, func(t *testing.T) {
+					req := httptest.NewRequest(tt.method, tt.path, nil)
+					if tt.origin != "" {
+						req.Header.Set("Origin", tt.origin)
+					}
+					if tt.secFetchSite != "" {
+						req.Header.Set("Sec-Fetch-Site", tt.secFetchSite)
+					}
+					w := httptest.NewRecorder()
+					s.router.ServeHTTP(w, req)
+
+					want := http.StatusUnauthorized
+					if tt.wantForbidden {
+						want = http.StatusForbidden
+					}
+					if w.Code != want {
+						t.Errorf("%s %s status = %d, want %d", tt.method, tt.path, w.Code, want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestSetSessionCookiesAreSameSiteLax(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		maxAge int
+	}{
+		{name: "set", maxAge: 900},
+		{name: "delete", maxAge: -1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, w := newTestContext(http.MethodPost, "/login", "", "", nil)
+
+			setSessionCookies(c, "42", "tok", tt.maxAge)
+
+			cookies := w.Result().Cookies()
+			if len(cookies) != 2 {
+				t.Fatalf("got %d cookies, want 2", len(cookies))
+			}
+			for _, ck := range cookies {
+				if ck.SameSite != http.SameSiteLaxMode {
+					t.Errorf("cookie %s SameSite = %v, want Lax", ck.Name, ck.SameSite)
+				}
+				if !ck.HttpOnly {
+					t.Errorf("cookie %s must be HttpOnly", ck.Name)
+				}
 			}
 		})
 	}

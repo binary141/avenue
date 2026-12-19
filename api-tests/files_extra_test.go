@@ -766,3 +766,22 @@ func TestDashboardReportsLimits(t *testing.T) {
 		t.Errorf("MaxFileSize = %d, want a positive number", dashboard.MaxFileSize)
 	}
 }
+
+// Every user has their own root, so a name only collides with the uploader's
+// own root files. Counting other users' would rename uploads for no reason
+// and tell the uploader which names other people have.
+func TestRootNamesDoNotCollideAcrossUsers(t *testing.T) {
+	t.Parallel()
+	client, aliceH, _ := authedUser(t)
+	_, bobH, _ := authedUser(t)
+	name := uniqueName("root-dup") + ".txt"
+
+	alices := mustUpload(t, client, aliceH, name, "alice", "")
+	t.Cleanup(func() { cleanupFile(t, client, aliceH, alices.UUID) })
+	bobs := mustUpload(t, client, bobH, name, "bob", "")
+	t.Cleanup(func() { cleanupFile(t, client, bobH, bobs.UUID) })
+
+	if alices.Name != name || bobs.Name != name {
+		t.Errorf("root names = %q (alice) and %q (bob), want both %q", alices.Name, bobs.Name, name)
+	}
+}

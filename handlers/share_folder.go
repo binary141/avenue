@@ -293,11 +293,10 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		return
 	}
 
-	// Determine creator: authenticated user or folder owner
-	creatorID, authed := s.getAuthenticatedUserID(c)
-	if !authed {
-		creatorID = link.CreatedBy
-	}
+	// The file always belongs to the link's owner, even when the visitor is
+	// signed in: every item in a tree has the tree's owner, and the upload
+	// counts against the owner's quota. The audit event records the visitor.
+	creatorID := link.CreatedBy
 	creatorIDStr := fmt.Sprint(creatorID)
 
 	creator, err := db.GetUserByIDStr(creatorIDStr)
@@ -449,7 +448,16 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		return
 	}
 
-	if err := db.UpdateUsage(creatorID, total); err != nil {
+	// The quota is checked again as the usage is applied: concurrent uploads
+	// each passed the earlier check on their own.
+	if err := db.AddUsageWithinQuota(creatorID, total); err != nil {
+		if rollbackErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, creatorIDStr); rollbackErr != nil {
+			logger.Errorf("shared folder upload rollback after usage update failure: %v", rollbackErr)
+		}
+		if errors.Is(err, db.ErrQuotaExceeded) {
+			respond(c, http.StatusUnprocessableEntity, "", errors.New("creator quota reached"))
+			return
+		}
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}

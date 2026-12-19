@@ -70,6 +70,14 @@
 
       <AppButton
         size="sm"
+        :disabled="selectedFiles.size === 0 && selectedFolders.size === 0"
+        @click="openBulkCopyModal"
+      >
+        Copy
+      </AppButton>
+
+      <AppButton
+        size="sm"
         :disabled="!canDownloadSelection"
         :title="downloadDisabledReason"
         @click="downloadSelectedFiles"
@@ -190,6 +198,7 @@
                     <button v-if="isOwner" class="row-menu-item" @click="openUserShareModal(item); openMenuId = null">Share with people…</button>
                     <button v-if="isOwner && folderSharingEnabled" class="row-menu-item" @click="openFolderShareModal(item); openMenuId = null">Share via link…</button>
                     <button v-if="isOwner" class="row-menu-item" @click="openMoveModal(item); openMenuId = null">Move to…</button>
+                    <button class="row-menu-item" @click="openCopyModal(item); openMenuId = null">Copy to…</button>
                     <button class="row-menu-item row-menu-item--danger" @click="deleteFolder(item.uuid, item.name); openMenuId = null">Delete</button>
                   </div>
                 </span>
@@ -231,6 +240,7 @@
                   <div v-if="openMenuId === 'file-' + item.uuid" class="row-menu" :style="rowMenuStyle" @click.stop>
                     <button class="row-menu-item" @click="openFileEditModal(item); openMenuId = null">Rename</button>
                     <button v-if="isOwner" class="row-menu-item" @click="openMoveModal(item); openMenuId = null">Move to…</button>
+                    <button class="row-menu-item" @click="openCopyModal(item); openMenuId = null">Copy to…</button>
                     <button v-if="isOwner" class="row-menu-item" @click="openUserShareModal(item); openMenuId = null">Share with people…</button>
                     <button v-if="isOwner && fileSharingEnabled" class="row-menu-item" @click="openShareModal(item); openMenuId = null">Share via link…</button>
                     <button class="row-menu-item row-menu-item--danger" @click="deleteFile(item.uuid, item.name); openMenuId = null">Delete</button>
@@ -504,7 +514,7 @@
       <template #header>
         <div>
           <h3 class="text-lg font-bold mb-1">
-            {{ movingSingleName ? `Move "${movingSingleName}"` : `Move ${movingFileIds.length + movingFolderIds.length} items` }}
+            {{ movingSingleName ? `${pickerVerb} "${movingSingleName}"` : `${pickerVerb} ${movingFileIds.length + movingFolderIds.length} items` }}
           </h3>
           <p class="text-sm share-modal-subtext">Choose a destination folder.</p>
         </div>
@@ -540,7 +550,7 @@
       <template #footer>
         <AppButton @click="closeMoveModal" variant="secondary" size="sm">Cancel</AppButton>
         <AppButton @click="confirmMove" :disabled="moving || moveLoading" size="sm">
-          {{ moving ? 'Moving…' : 'Move Here' }}
+          {{ moving ? (pickerMode === 'copy' ? 'Copying…' : 'Moving…') : `${pickerVerb} Here` }}
         </AppButton>
       </template>
     </AppModal>
@@ -703,6 +713,9 @@ const moveFolders = ref<FolderItem[]>([]);
 const moveBreadcrumbs = ref<Breadcrumb[]>([]);
 const moveLoading = ref(false);
 const moving = ref(false);
+// The destination picker serves both Move and Copy.
+const pickerMode = ref<'move' | 'copy'>('move');
+const pickerVerb = computed(() => (pickerMode.value === 'copy' ? 'Copy' : 'Move'));
 
 async function loadMoveFolder(folderId: string) {
   moveLoading.value = true;
@@ -719,6 +732,15 @@ async function loadMoveFolder(folderId: string) {
 }
 
 function openMoveModal(item: FolderItem) {
+  openPicker(item, 'move');
+}
+
+function openCopyModal(item: FolderItem) {
+  openPicker(item, 'copy');
+}
+
+function openPicker(item: FolderItem, mode: 'move' | 'copy') {
+  pickerMode.value = mode;
   if (item.type === 'folder') {
     movingFolderIds.value = [item.uuid];
     movingFileIds.value = [];
@@ -731,7 +753,16 @@ function openMoveModal(item: FolderItem) {
 }
 
 function openBulkMoveModal() {
+  openBulkPicker('move');
+}
+
+function openBulkCopyModal() {
+  openBulkPicker('copy');
+}
+
+function openBulkPicker(mode: 'move' | 'copy') {
   if (selectedFiles.value.size === 0 && selectedFolders.value.size === 0) return;
+  pickerMode.value = mode;
   movingFileIds.value = Array.from(selectedFiles.value);
   movingFolderIds.value = Array.from(selectedFolders.value);
   movingSingleName.value = null;
@@ -750,9 +781,10 @@ async function confirmMove() {
   if (movingFileIds.value.length === 0 && movingFolderIds.value.length === 0) return;
   moving.value = true;
 
+  const isCopy = pickerMode.value === 'copy';
   const response = await api({
-    url: 'v1/files/bulk-move',
-    method: 'PATCH',
+    url: isCopy ? 'v1/files/bulk-copy' : 'v1/files/bulk-move',
+    method: isCopy ? 'POST' : 'PATCH',
     json: {
       fileIds: movingFileIds.value,
       folderIds: movingFolderIds.value,
@@ -763,7 +795,7 @@ async function confirmMove() {
   moving.value = false;
 
   if (!response.ok) {
-    error.value = response.body?.error || 'Failed to move selected items';
+    error.value = response.body?.error || `Failed to ${isCopy ? 'copy' : 'move'} selected items`;
   }
 
   clearSelection();

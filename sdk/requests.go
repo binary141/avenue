@@ -105,6 +105,22 @@ type BulkMoveRequest struct {
 	Parent    string   `json:"parent"`
 }
 
+// BulkCopyRequest copies files and folders into Parent (a folder UUID, or ""
+// for the caller's root). A folder is copied with everything inside it. The
+// copies get new IDs and don't carry over share links or user shares. At least
+// one of FileIDs and FolderIDs is required.
+//
+// The max in each binding tag is MaxBulkCopyIDs; struct tags can't reference
+// constants, so keep them in sync.
+type BulkCopyRequest struct {
+	FileIDs   []string `json:"fileIds" binding:"required_without=FolderIDs,max=500,dive,uuid"`
+	FolderIDs []string `json:"folderIds" binding:"required_without=FileIDs,max=500,dive,uuid"`
+	Parent    string   `json:"parent"`
+}
+
+// MaxBulkCopyIDs caps how many files or folders one copy request may name.
+const MaxBulkCopyIDs = 500
+
 // DownloadFilesZipRequest selects what to bundle into a zip download. Either
 // FileIDs or a single-entry FolderIDs may be set, but not both — a folder
 // download walks its whole subtree and can't be combined with other items.

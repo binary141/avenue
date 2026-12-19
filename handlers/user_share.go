@@ -44,16 +44,23 @@ func (s *Server) createUserShare(c *gin.Context, resourceType, resourceID string
 		return
 	}
 
+	// Once the caller has had too many misses, every lookup is refused, hits
+	// included, so 201 vs 429 can't be used as the oracle instead.
+	ip := c.ClientIP()
+	if userShareMissUserLimiter.exhausted(userID) || userShareMissIPLimiter.exhausted(ip) {
+		respond(c, http.StatusTooManyRequests, "", errors.New("too many shares with unknown emails, try again later"))
+		return
+	}
+
 	grantee, err := db.GetUserByEmail(strings.TrimSpace(req.Email))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			respond(c, http.StatusNotFound, "no user with that email", nil)
-			return
-		}
+	isMissing := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !isMissing {
 		respond(c, http.StatusInternalServerError, "could not look up user", err)
 		return
 	}
-	if !grantee.CanLogin {
+	if isMissing || !grantee.CanLogin {
+		userShareMissUserLimiter.record(userID)
+		userShareMissIPLimiter.record(ip)
 		respond(c, http.StatusNotFound, "no user with that email", nil)
 		return
 	}

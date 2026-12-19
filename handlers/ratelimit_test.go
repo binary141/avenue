@@ -96,6 +96,50 @@ func TestSlidingWindowLimiterReset(t *testing.T) {
 	}
 }
 
+func TestSlidingWindowLimiterRecordAndExhausted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exhausted does not record", func(t *testing.T) {
+		t.Parallel()
+		l := newSlidingWindowLimiter(1, testLimiterWindow)
+		for range 3 {
+			if l.exhausted("k") {
+				t.Fatal("exhausted before anything was recorded")
+			}
+		}
+		if !l.allow("k") {
+			t.Error("checking exhausted used up the limit")
+		}
+	})
+
+	t.Run("record counts toward the limit", func(t *testing.T) {
+		t.Parallel()
+		l := newSlidingWindowLimiter(2, testLimiterWindow)
+		l.record("k")
+		if l.exhausted("k") {
+			t.Fatal("exhausted after 1 of 2 events")
+		}
+		l.record("k")
+		if !l.exhausted("k") {
+			t.Error("not exhausted after 2 of 2 events")
+		}
+		if l.exhausted("other") {
+			t.Error("another key is exhausted")
+		}
+	})
+
+	t.Run("recorded events expire after the window", func(t *testing.T) {
+		t.Parallel()
+		l := newSlidingWindowLimiter(1, expiryWindow)
+		l.record("k")
+		if !l.exhausted("k") {
+			t.Fatal("not exhausted right after recording")
+		}
+
+		eventually(t, expiryTimeout, expiryPoll, "the recorded event to expire", func() bool { return !l.exhausted("k") })
+	})
+}
+
 func TestNormalizeEmailKey(t *testing.T) {
 	t.Parallel()
 

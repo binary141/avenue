@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -486,4 +487,28 @@ func TestUserShareSingleFile(t *testing.T) {
 		t.Fatalf("editor rename shared file: %v", err)
 	}
 	wantStatus(t, "editor trash directly shared file", client.DeleteFile(bob, file.UUID), http.StatusForbidden)
+}
+
+// "No user with that email" tells the sharer which addresses have accounts,
+// so misses are rate limited, and once over the limit even a real email is
+// refused, so 201 vs 429 can't stand in for 201 vs 404.
+func TestUserShareUnknownEmailsAreRateLimited(t *testing.T) {
+	t.Parallel()
+	client, _, b, _ := sharedUsers(t)
+	_, h, _ := authedUser(t)
+	const maxMisses = 10
+
+	file := mustUploadChunked(t, client, h, uniqueName("probe")+".txt", "probe", "")
+	t.Cleanup(func() { cleanupFile(t, client, h, file.UUID) })
+
+	for i := range maxMisses {
+		_, err := client.CreateFileUserShare(h, file.UUID, sdk.CreateUserShareRequest{Email: "nobody-" + uniqueName("x") + "@example.com", Role: "viewer"})
+		wantStatus(t, "share with unknown email "+strconv.Itoa(i+1), err, http.StatusNotFound)
+	}
+
+	_, err := client.CreateFileUserShare(h, file.UUID, sdk.CreateUserShareRequest{Email: "nobody-" + uniqueName("x") + "@example.com", Role: "viewer"})
+	wantStatus(t, "share with unknown email past the limit", err, http.StatusTooManyRequests)
+
+	_, err = client.CreateFileUserShare(h, file.UUID, sdk.CreateUserShareRequest{Email: b.email, Role: "viewer"})
+	wantStatus(t, "share with a real email past the limit", err, http.StatusTooManyRequests)
 }

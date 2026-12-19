@@ -145,6 +145,7 @@ Each value is the number of attempts allowed in a fixed window. Values below `1`
 | `LOGIN_EMAIL_MAX_ATTEMPTS` | `5` | Login attempts per account per 15 minutes. |
 | `FORGOT_PASSWORD_IP_MAX_ATTEMPTS` | `5` | Forgot-password requests per client IP per 15 minutes. |
 | `FORGOT_PASSWORD_EMAIL_MAX_ATTEMPTS` | `3` | Forgot-password requests per account per hour. |
+| `USER_SHARE_MISS_IP_MAX_ATTEMPTS` | `30` | Shares with an email that has no account, per client IP per 15 minutes. Past it (or 10 per user), sharing with any email is refused for the rest of the window. |
 
 ### Email (AWS SES)
 

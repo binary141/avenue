@@ -31,6 +31,14 @@ const (
 	// clears the link's count, as a successful login does.
 	sharePasswordMaxAttempts = 10
 	sharePasswordWindow      = 15 * time.Minute
+
+	// Sharing with a user looks them up by email, and "no user with that
+	// email" tells the caller which addresses have accounts. Only misses
+	// count, so sharing with many real colleagues is never limited, while a
+	// typo or two is well within the budget.
+	userShareMissUserMaxAttempts = 10
+	userShareMissIPMaxAttempts   = 30
+	userShareMissWindow          = 15 * time.Minute
 )
 
 // Separate IP and per-account limiters: the IP limiter slows down a single
@@ -44,6 +52,9 @@ var (
 	forgotPasswordEmailLimiter = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_EMAIL_MAX_ATTEMPTS", forgotPasswordEmailMaxAttempts), forgotPasswordEmailWindow)
 
 	sharePasswordLimiter = newSlidingWindowLimiter(sharePasswordMaxAttempts, sharePasswordWindow)
+
+	userShareMissUserLimiter = newSlidingWindowLimiter(userShareMissUserMaxAttempts, userShareMissWindow)
+	userShareMissIPLimiter   = newSlidingWindowLimiter(limiterMaxAttempts("USER_SHARE_MISS_IP_MAX_ATTEMPTS", userShareMissIPMaxAttempts), userShareMissWindow)
 )
 
 // limiterMaxAttempts reads a limiter's max attempts from the env var key.
@@ -84,10 +95,44 @@ func newSlidingWindowLimiter(max int, window time.Duration) *slidingWindowLimite
 // bound as new keys (e.g. IPs or emails) stop being used.
 func (l *slidingWindowLimiter) allow(key string) bool {
 	now := time.Now()
-	cutoff := now.Add(-l.window)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	kept := l.live(key, now)
+	if len(kept) >= l.max {
+		return false
+	}
+
+	l.events[key] = append(kept, now)
+	return true
+}
+
+// exhausted reports whether key has already used up its limit, without
+// recording an attempt. Pair it with record when only some outcomes (e.g. a
+// failed lookup) should count, but every request must be refused once the
+// limit is hit.
+func (l *slidingWindowLimiter) exhausted(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return len(l.live(key, time.Now())) >= l.max
+}
+
+// record counts an event for key without checking the limit (see exhausted).
+func (l *slidingWindowLimiter) record(key string) {
+	now := time.Now()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.events[key] = append(l.live(key, now), now)
+}
+
+// live prunes key's events older than the window, stores and returns the
+// rest, and every window drops keys that stopped being used. Callers hold l.mu.
+func (l *slidingWindowLimiter) live(key string, now time.Time) []time.Time {
+	cutoff := now.Add(-l.window)
 
 	if now.Sub(l.lastSweep) >= l.window {
 		l.sweep(cutoff)
@@ -100,14 +145,8 @@ func (l *slidingWindowLimiter) allow(key string) bool {
 			kept = append(kept, t)
 		}
 	}
-
-	if len(kept) >= l.max {
-		l.events[key] = kept
-		return false
-	}
-
-	l.events[key] = append(kept, now)
-	return true
+	l.events[key] = kept
+	return kept
 }
 
 // sweep drops keys whose newest event is at or before cutoff. Events are

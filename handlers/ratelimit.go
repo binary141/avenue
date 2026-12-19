@@ -16,8 +16,16 @@ const (
 	loginIPMaxAttempts = 20
 	loginIPWindow      = time.Minute
 
+	// Per account and client IP, so failed attempts from one IP can only lock
+	// that IP out of the account, not its owner everywhere else.
 	loginEmailMaxAttempts = 5
 	loginEmailWindow      = 15 * time.Minute
+
+	// Per account across all IPs: a backstop against guessing one account's
+	// password from many IPs. Each IP adds at most loginEmailMaxAttempts, so
+	// locking the owner out takes 20 IPs, not one.
+	loginAccountMaxAttempts = 100
+	loginAccountWindow      = 15 * time.Minute
 
 	forgotPasswordIPMaxAttempts = 5
 	forgotPasswordIPWindow      = 15 * time.Minute
@@ -41,12 +49,13 @@ const (
 	userShareMissWindow          = 15 * time.Minute
 )
 
-// Separate IP and per-account limiters: the IP limiter slows down a single
-// attacker, while the per-account limiter stops credential-stuffing spread
-// across many source IPs from ever locking onto one account.
+// Login is limited per IP (one attacker spraying accounts), per account and
+// IP (one attacker guessing one password), and per account (guessing one
+// password from many IPs). See allowLogin.
 var (
-	loginIPLimiter    = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_IP_MAX_ATTEMPTS", loginIPMaxAttempts), loginIPWindow)
-	loginEmailLimiter = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_EMAIL_MAX_ATTEMPTS", loginEmailMaxAttempts), loginEmailWindow)
+	loginIPLimiter      = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_IP_MAX_ATTEMPTS", loginIPMaxAttempts), loginIPWindow)
+	loginEmailLimiter   = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_EMAIL_MAX_ATTEMPTS", loginEmailMaxAttempts), loginEmailWindow)
+	loginAccountLimiter = newSlidingWindowLimiter(limiterMaxAttempts("LOGIN_ACCOUNT_MAX_ATTEMPTS", loginAccountMaxAttempts), loginAccountWindow)
 
 	forgotPasswordIPLimiter    = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_IP_MAX_ATTEMPTS", forgotPasswordIPMaxAttempts), forgotPasswordIPWindow)
 	forgotPasswordEmailLimiter = newSlidingWindowLimiter(limiterMaxAttempts("FORGOT_PASSWORD_EMAIL_MAX_ATTEMPTS", forgotPasswordEmailMaxAttempts), forgotPasswordEmailWindow)
@@ -165,6 +174,27 @@ func (l *slidingWindowLimiter) reset(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.events, key)
+}
+
+// allowLogin records a login attempt for email from ip and reports whether
+// it is within every login limit. The checks short-circuit in order, so an
+// attempt refused by the IP or account+IP limit isn't counted against the
+// account as a whole, which is what keeps one IP from locking an account.
+func allowLogin(email, ip string) bool {
+	return loginIPLimiter.allow(ip) &&
+		loginEmailLimiter.allow(loginEmailKey(email, ip)) &&
+		loginAccountLimiter.allow(normalizeEmailKey(email))
+}
+
+// loginSucceeded clears the account+IP count, so a user's own typos don't
+// count toward a later lockout. The account-wide count stays, so the owner
+// signing in doesn't hand someone guessing from many IPs a fresh budget.
+func loginSucceeded(email, ip string) {
+	loginEmailLimiter.reset(loginEmailKey(email, ip))
+}
+
+func loginEmailKey(email, ip string) string {
+	return normalizeEmailKey(email) + "|" + ip
 }
 
 func normalizeEmailKey(email string) string {

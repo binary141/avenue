@@ -54,8 +54,7 @@ func (s *Server) Login(c *gin.Context) {
 		clientType = req.ClientType
 	}
 
-	emailKey := normalizeEmailKey(req.Email)
-	if !loginIPLimiter.allow(c.ClientIP()) || !loginEmailLimiter.allow(emailKey) {
+	if !allowLogin(req.Email, c.ClientIP()) {
 		c.Status(http.StatusTooManyRequests)
 		return
 	}
@@ -90,7 +89,7 @@ func (s *Server) Login(c *gin.Context) {
 		return
 	}
 
-	loginEmailLimiter.reset(emailKey)
+	loginSucceeded(req.Email, c.ClientIP())
 
 	window := sessionWindow(clientType)
 	session, err := db.CreateSession(u.ID, c.Request.UserAgent(), c.ClientIP(), clientType, window)

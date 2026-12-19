@@ -157,17 +157,9 @@ func (s *Server) ServeUI(uiFS embed.FS) error {
 }
 
 // extractSessionToken pulls the raw session token out of an Authorization
-// header (formatted "Token <token>") or, if that's empty, a "token" query
-// param. Returns ("", false) if neither yields a well-formed token.
-func extractSessionToken(authHeader, queryToken string) (string, bool) {
-	h := authHeader
-	if h == "" {
-		if queryToken == "" {
-			return "", false
-		}
-		h = fmt.Sprintf("Token %s", queryToken)
-	}
-	parts := strings.Split(h, "Token ")
+// header formatted "Token <token>". Returns ("", false) if it isn't one.
+func extractSessionToken(authHeader string) (string, bool) {
+	parts := strings.Split(authHeader, "Token ")
 	if len(parts) != 2 {
 		return "", false
 	}
@@ -175,17 +167,14 @@ func extractSessionToken(authHeader, queryToken string) (string, bool) {
 }
 
 // requestSessionToken resolves the session token for a request: the
-// Authorization header and (if allowQueryToken) the "token" query param take
-// priority for non-browser API clients, falling back to the HttpOnly session
-// cookie the browser attaches automatically. The cookie is what the SPA
-// itself relies on — it never has JS-readable access to the raw token.
-func requestSessionToken(c *gin.Context, allowQueryToken bool) (string, bool) {
-	queryToken := ""
-	if allowQueryToken {
-		queryToken = c.Query("token")
-	}
-
-	if token, ok := extractSessionToken(c.GetHeader(authHeader), queryToken); ok {
+// Authorization header takes priority for non-browser API clients, falling
+// back to the HttpOnly session cookie the browser attaches automatically. The
+// cookie is what the SPA itself relies on — it never has JS-readable access
+// to the raw token. A token is never taken from the URL, where it would end
+// up in proxy and access logs and browser history; clients that can only
+// download by navigating to a URL use a download link instead.
+func requestSessionToken(c *gin.Context) (string, bool) {
+	if token, ok := extractSessionToken(c.GetHeader(authHeader)); ok {
 		return token, true
 	}
 
@@ -197,13 +186,10 @@ func requestSessionToken(c *gin.Context, allowQueryToken bool) (string, bool) {
 }
 
 // getAuthenticatedUserID extracts the user ID from a token without requiring
-// the session middleware. Only the Authorization header and session cookie are
-// honored, never the "token" query param, since this serves public share
-// routes where URLs are widely shared and logged. Returns (userID, true) if
-// valid, (0, false) if not.
+// the session middleware, for public routes that behave differently for a
+// signed-in visitor. Returns (userID, true) if valid, (0, false) if not.
 func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
-	allowQueryToken := false
-	token, ok := requestSessionToken(c, allowQueryToken)
+	token, ok := requestSessionToken(c)
 	if !ok {
 		return 0, false
 	}
@@ -225,23 +211,13 @@ func (s *Server) isAuthenticated(c *gin.Context) bool {
 	return ok
 }
 
-// sessionCheck authenticates the request and refreshes its rolling session.
-// With allowQueryToken it also accepts the session token via a "token" query
-// param. That exists only for endpoints the UI reaches via direct browser
-// navigation (file downloads/thumbnails), which can't attach an Authorization
-// header. Query params can leak into logs, proxies, and Referer headers, so
-// it must not be used as the default for the whole secured API.
-func (s *Server) sessionCheck(allowQueryToken bool) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		s.checkSession(c, allowQueryToken)
-	}
-}
-
-func (s *Server) checkSession(c *gin.Context, allowQueryToken bool) {
-	token, ok := requestSessionToken(c, allowQueryToken)
+// checkSession is the middleware that authenticates a request and refreshes
+// its rolling session.
+func (s *Server) checkSession(c *gin.Context) {
+	token, ok := requestSessionToken(c)
 	if !ok {
 		if c.GetHeader(authHeader) != "" {
-			logger.Warnf("sessionCheck: malformed Authorization header")
+			logger.Warnf("checkSession: malformed Authorization header")
 		}
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
@@ -387,9 +363,10 @@ func (s *Server) SetupRoutes() {
 	publicFolderShare.GET("/:token/file/:fileUUID", s.DownloadSharedFolderFile)
 	publicFolderShare.GET("/:token/zip", s.DownloadSharedFolderZip)
 	publicFolderShare.POST("/:token/upload", s.UploadToSharedFolder)
+	unsecuredRouter.GET("/api/download/:token", s.DownloadWithLink)
 
 	securedRouterV1 := s.router.Group("/v1")
-	securedRouterV1.Use(s.sessionCheck(false))
+	securedRouterV1.Use(s.checkSession)
 
 	securedRouterV1.GET("/ping", s.pingHandler)
 
@@ -434,13 +411,12 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.GET("/folder/files/:fileName", s.SearchFiles) // search root folder
 	securedRouterV1.GET("/folder/:folderID/files/:fileName", s.SearchFiles)
 
-	// these two are reached via direct browser navigation (img src / <a> download
-	// links) rather than fetch(), so they can't send an Authorization header and
-	// need to accept the session token as a query param instead.
-	downloadRoutesV1 := s.router.Group("/v1")
-	downloadRoutesV1.Use(s.sessionCheck(true))
-	downloadRoutesV1.GET("/file/:fileID", s.GetFile)
-	downloadRoutesV1.GET("/files/zip", s.DownloadFilesZip)
+	// The SPA reaches these by navigating (img src, <a> download links), so it
+	// authenticates with the session cookie. See CreateFileDownloadLink for
+	// clients without one.
+	securedRouterV1.GET("/file/:fileID", s.GetFile)
+	securedRouterV1.GET("/files/zip", s.DownloadFilesZip)
+	securedRouterV1.POST("/file/:fileID/download-link", s.CreateFileDownloadLink)
 
 	securedRouterV1.PATCH("/file/:fileID/move", s.MoveFile)
 	securedRouterV1.PATCH("/file/:fileID/:fileName", s.UpdateFileName)

@@ -166,37 +166,29 @@ func TestCrossSiteWriteWithSessionCookieIsForbidden(t *testing.T) {
 	}
 }
 
-func TestQueryTokenOnlyAcceptedOnDownloadRoutes(t *testing.T) {
+// A session token in a URL ends up in proxy and access logs and browser
+// history, so no route accepts one, downloads included.
+func TestQueryTokenIsNeverAccepted(t *testing.T) {
 	t.Parallel()
 
-	_, h := authedClient(t)
+	client, h := authedClient(t)
 	token := tokenOf(h)
+	file := mustUpload(t, client, h, uniqueName("qtok")+".txt", "secret", "")
+	t.Cleanup(func() { cleanupFile(t, client, h, file.UUID) })
 
-	t.Run("refused on regular secured routes", func(t *testing.T) {
-		t.Parallel()
-		resp := rawGet(t, "/v1/ping?token="+token, http.Header{})
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("status = %d, want 401", resp.StatusCode)
-		}
-	})
-
-	t.Run("accepted on download routes", func(t *testing.T) {
-		t.Parallel()
-		// The request itself is invalid (no ids), so anything but 401 proves
-		// the session middleware let it through.
-		resp := rawGet(t, "/v1/files/zip?token="+token, http.Header{})
-		if resp.StatusCode == http.StatusUnauthorized {
-			t.Errorf("status = 401, want the query token to authenticate the request")
-		}
-	})
-
-	t.Run("bad query token refused on download routes", func(t *testing.T) {
-		t.Parallel()
-		resp := rawGet(t, "/v1/files/zip?token=bogus", http.Header{})
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("status = %d, want 401", resp.StatusCode)
-		}
-	})
+	for _, path := range []string{"/v1/ping", "/v1/file/" + file.UUID, "/v1/files/zip?ids=" + file.UUID} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			sep := "?"
+			if strings.Contains(path, "?") {
+				sep = "&"
+			}
+			resp := rawGet(t, path+sep+"token="+token, http.Header{})
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("status = %d, want 401", resp.StatusCode)
+			}
+		})
+	}
 }
 
 func TestLogoutInvalidatesSession(t *testing.T) {

@@ -72,6 +72,14 @@ type User struct {
 	DeletedAt *time.Time `json:"deletedAt"`
 }
 
+// DownloadLink is a single-use link that downloads one file without a
+// session, for clients that can only start a download by navigating to a URL.
+// GET /api/download/{Token} serves the file once, if started before ExpiresAt.
+type DownloadLink struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
 // ShareLink is a file share link as listed to its creator. The password itself
 // is never included, only whether one is set.
 type ShareLink struct {

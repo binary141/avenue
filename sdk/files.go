@@ -74,6 +74,20 @@ func (c *Client) DownloadFile(h http.Header, fileID string) (*http.Response, err
 	return c.rawRequest(h, http.MethodGet, fmt.Sprintf("/v1/file/%s", fileID), nil, "")
 }
 
+// CreateFileDownloadLink issues a single-use link that downloads the file
+// without a session (see DownloadLink).
+func (c *Client) CreateFileDownloadLink(h http.Header, fileID string) (DownloadLink, error) {
+	var out DownloadLink
+	err := c.request(h, http.MethodPost, fmt.Sprintf("/v1/file/%s/download-link", fileID), nil, &out)
+	return out, err
+}
+
+// DownloadWithLink streams the file a download link was issued for, using up
+// the link. The caller must close the returned response body.
+func (c *Client) DownloadWithLink(token string) (*http.Response, error) {
+	return c.rawRequest(http.Header{}, http.MethodGet, fmt.Sprintf("/api/download/%s", token), nil, "")
+}
+
 // MoveFile moves a file to a new parent folder. parent is the destination
 // folder's UUID, or "" to move the file to the root.
 func (c *Client) MoveFile(h http.Header, fileID, parent string) error {

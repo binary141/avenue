@@ -78,6 +78,27 @@ func TestFileAndFolderRoutes(t *testing.T) {
 			wantURI:    "/v1/file/u-1",
 		},
 		{
+			name: "CreateFileDownloadLink",
+			call: func(c *Client) error {
+				_, err := c.CreateFileDownloadLink(http.Header{}, "u-1")
+				return err
+			},
+			wantMethod: http.MethodPost,
+			wantURI:    "/v1/file/u-1/download-link",
+		},
+		{
+			name: "DownloadWithLink",
+			call: func(c *Client) error {
+				resp, err := c.DownloadWithLink("tok")
+				if err == nil {
+					_ = resp.Body.Close()
+				}
+				return err
+			},
+			wantMethod: http.MethodGet,
+			wantURI:    "/api/download/tok",
+		},
+		{
 			name:       "MoveFile to a folder",
 			call:       func(c *Client) error { return c.MoveFile(http.Header{}, "u-1", "p-1") },
 			wantMethod: http.MethodPatch,

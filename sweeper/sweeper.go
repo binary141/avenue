@@ -53,7 +53,7 @@ func Start(fs afero.Fs) {
 }
 
 // StartSessionSweeper launches a background goroutine that deletes expired
-// or invalidated sessions on a fixed interval, configurable via the
+// or invalidated sessions, and expired download links, on a fixed interval, configurable via the
 // SESSION_SWEEP_INTERVAL env var (a Go duration string; default "1h").
 func StartSessionSweeper() {
 	interval := shared.GetEnvDuration(sessionSweepIntervalEnvKey, defaultSessionSweepInterval)
@@ -77,6 +77,15 @@ func sweepSessions() {
 	}
 	if removed > 0 {
 		logger.Infof("session sweeper: removed %d expired session(s)", removed)
+	}
+
+	removed, err = db.DeleteExpiredDownloadLinks()
+	if err != nil {
+		logger.Errorf("session sweeper: delete expired download links: %v", err)
+		return
+	}
+	if removed > 0 {
+		logger.Infof("session sweeper: removed %d expired download link(s)", removed)
 	}
 }
 

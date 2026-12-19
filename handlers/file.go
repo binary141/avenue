@@ -522,8 +522,7 @@ func (s *Server) GetFile(c *gin.Context) {
 		return
 	}
 
-	path := shared.BlobPath(file.UUID)
-	fileData, err := s.fs.Open(path)
+	fileData, err := s.fs.Open(shared.BlobPath(file.UUID))
 	if err != nil {
 		if errors.Is(err, afero.ErrFileNotFound) {
 			respond(c, http.StatusNotFound, "could not find file in fs", err)
@@ -537,24 +536,114 @@ func (s *Server) GetFile(c *gin.Context) {
 		_ = fileData.Close()
 	}()
 
-	// ----- Streaming Download Headers -----
+	s.recordAudit(c, audit.FileDownload, map[string]any{"file_id": file.UUID})
+	streamAttachment(c, file, fileData)
+}
+
+// downloadLinkTTL only has to cover the gap between a client asking for a
+// download link and the browser starting the download. The link is checked
+// once, when the download starts, so a long download isn't cut off when the
+// link expires partway through.
+const downloadLinkTTL = time.Minute
+
+// CreateFileDownloadLink — POST /v1/file/:fileID/download-link. Issues a
+// single-use link that downloads the file without a session, for clients
+// that can only start a download by navigating to a URL and have no session
+// cookie to send (the mobile app's web build).
+func (s *Server) CreateFileDownloadLink(c *gin.Context) {
+	userID, err := requestUserIDInt(c)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not get user id", err)
+		return
+	}
+
+	token, expiresAt, err := db.CreateDownloadLink(c.Param("fileID"), userID, downloadLinkTTL)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "file not found", nil)
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not create download link", err)
+		return
+	}
+
+	c.JSON(http.StatusCreated, sdk.DownloadLink{Token: token, ExpiresAt: expiresAt})
+}
+
+// DownloadWithLink — GET /api/download/:token. Streams the file a download
+// link was issued for and uses the link up. The user it was issued to must
+// still be able to sign in and view the file.
+func (s *Server) DownloadWithLink(c *gin.Context) {
+	fileUUID, userID, err := db.ConsumeDownloadLink(c.Param("token"))
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "download link not found or expired", nil)
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not use download link", err)
+		return
+	}
+
+	user, err := db.GetUserByID(userID)
+	isMissing := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !isMissing {
+		respond(c, http.StatusInternalServerError, "could not get user", err)
+		return
+	}
+	if isMissing || !user.CanLogin {
+		respond(c, http.StatusNotFound, "download link not found or expired", nil)
+		return
+	}
+
+	file, err := db.GetFileByIDForUser(fileUUID, strconv.FormatInt(userID, 10))
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "file not found", nil)
+		return
+	}
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not get file", err)
+		return
+	}
+
+	fileData, err := s.fs.Open(shared.BlobPath(file.UUID))
+	if err != nil {
+		if errors.Is(err, afero.ErrFileNotFound) {
+			respond(c, http.StatusNotFound, "could not find file in fs", err)
+			return
+		}
+
+		respond(c, http.StatusInternalServerError, "could not open file", err)
+		return
+	}
+	defer func() {
+		_ = fileData.Close()
+	}()
+
+	// The route is public, so the downloader comes from the link, not a session.
+	s.recordAudits(audit.Event{
+		Type:      audit.FileDownload,
+		UserID:    userID,
+		IPAddress: c.ClientIP(),
+		Body:      map[string]any{"file_id": file.UUID, "via_download_link": true},
+	})
+	streamAttachment(c, file, fileData)
+}
+
+// streamAttachment sends data as a download of file. It is the success path
+// of a download handler: once the headers are sent the status can't change,
+// so a failure partway through is only logged and the client sees a truncated
+// body. Nothing bounds how long the copy takes, so large downloads on slow
+// connections run to completion.
+func streamAttachment(c *gin.Context, file *sdk.File, data io.Reader) {
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Disposition", contentDispositionAttachment(file.Name))
-
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
 	c.Header("Content-Length", strconv.FormatInt(file.FileSize, 10))
-
 	c.Writer.Flush()
 
-	s.recordAudit(c, audit.FileDownload, map[string]any{"file_id": file.UUID})
-
-	// ----- Stream file to client -----
-	if _, err := io.Copy(c.Writer, fileData); err != nil {
-		// Headers are already sent, so the status can't change; the client
-		// sees a truncated body.
-		logger.Errorf("stream file to client: %v", err)
-		return
+	if _, err := io.Copy(c.Writer, data); err != nil {
+		logger.Errorf("stream file '%s' to client: %v", file.UUID, err)
 	}
 }
 

@@ -36,6 +36,7 @@ func (s *Server) ListSessions(c *gin.Context) {
 		return
 	}
 
+	currentHash := db.HashToken(currentSessionID)
 	out := make([]sdk.SessionInfo, 0, len(sessions))
 	for _, sess := range sessions {
 		out = append(out, sdk.SessionInfo{
@@ -44,7 +45,7 @@ func (s *Server) ListSessions(c *gin.Context) {
 			ExpiresAt:  time.Unix(sess.ExpiresAt, 0),
 			UserAgent:  sess.UserAgent,
 			IPAddress:  sess.IPAddress,
-			IsCurrent:  sess.SessionID == currentSessionID,
+			IsCurrent:  sess.TokenHash == currentHash,
 			ClientType: sess.ClientType,
 		})
 	}

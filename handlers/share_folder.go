@@ -293,11 +293,10 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		return
 	}
 
-	// Determine creator: authenticated user or folder owner
-	creatorID, authed := s.getAuthenticatedUserID(c)
-	if !authed {
-		creatorID = link.CreatedBy
-	}
+	// The file always belongs to the link's owner, even when the visitor is
+	// signed in: every item in a tree has the tree's owner, and the upload
+	// counts against the owner's quota. The audit event records the visitor.
+	creatorID := link.CreatedBy
 	creatorIDStr := fmt.Sprint(creatorID)
 
 	creator, err := db.GetUserByIDStr(creatorIDStr)

@@ -27,6 +27,13 @@ import (
 // blobFileMode is the permission for upload blobs opened for chunk writes.
 const blobFileMode = 0o644
 
+// maxOpenUploadSessions caps how many unfinished chunked uploads one user may
+// have at once. The web UI runs at most 5 at a time, and interrupted uploads
+// stay resumable until swept (UPLOAD_SESSION_RETENTION), so 20 leaves room for
+// those. It bounds the disk unfinished uploads can take even for an owner with
+// no quota: 20 x MAX_FILE_BYTE_SIZE (4 GiB at the default 200 MiB).
+const maxOpenUploadSessions = 20
+
 type initUploadResponse struct {
 	UploadID       string          `json:"uploadId"`
 	BytesReceived  int64           `json:"bytesReceived"`
@@ -51,9 +58,9 @@ func parseContentRange(header string) (int64, int64, int64, error) {
 	return start, end, total, nil
 }
 
-// InitUpload starts a new chunked upload. It performs the same quota/size
-// checks the single-shot upload does, up front, since the client is about to
-// commit to sending the whole file.
+// InitUpload starts a new chunked upload. It checks the size and quota up
+// front, since the client is about to commit to sending the whole file, and
+// reserves the size against the owner's quota until the upload finishes.
 func (s *Server) InitUpload(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
@@ -84,32 +91,8 @@ func (s *Server) InitUpload(c *gin.Context) {
 		return
 	}
 
-	owner, err := db.GetUserByID(ownerID)
-	if err != nil {
-		respond(c, http.StatusInternalServerError, "", err)
-		return
-	}
-
 	envMaxFileSize := shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
-	var totalUsed int64
-	if owner.Quota != 0 {
-		totalUsed, err = db.GetUserUsage(ownerID)
-		if err != nil {
-			respond(c, http.StatusInternalServerError, "", err)
-			return
-		}
-	}
-
-	maxFileSize, overQuota := computeUploadLimit(owner.Quota, totalUsed, envMaxFileSize)
-	if overQuota {
-		msg := "max quota reached. Please delete files to be able to upload files"
-		if ownerID != userIDInt {
-			msg = "the storage quota of the drive this folder belongs to is full"
-		}
-		respond(c, http.StatusUnprocessableEntity, "", errors.New(msg))
-		return
-	}
-	if req.Size > maxFileSize {
+	if req.Size > envMaxFileSize {
 		respond(c, http.StatusRequestEntityTooLarge, "", errFileTooLarge)
 		return
 	}
@@ -117,8 +100,22 @@ func (s *Server) InitUpload(c *gin.Context) {
 	filename := filepath.Base(req.Name)
 	extension := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
-	session, err := db.CreateUploadSession(userIDInt, filename, extension, req.Parent, req.Size)
-	if err != nil {
+	session, err := db.CreateUploadSession(userIDInt, ownerID, filename, extension, req.Parent, req.Size, maxOpenUploadSessions)
+	switch {
+	case errors.Is(err, db.ErrQuotaExceeded):
+		msg := "max quota reached. Please delete files to be able to upload files"
+		if ownerID != userIDInt {
+			msg = "the storage quota of the drive this folder belongs to is full"
+		}
+		respond(c, http.StatusUnprocessableEntity, "", errors.New(msg))
+		return
+	case errors.Is(err, db.ErrUploadExceedsQuota):
+		respond(c, http.StatusRequestEntityTooLarge, "", errFileTooLarge)
+		return
+	case errors.Is(err, db.ErrTooManyUploadSessions):
+		respond(c, http.StatusTooManyRequests, "", fmt.Errorf("you have %d unfinished uploads; finish or cancel one first", maxOpenUploadSessions))
+		return
+	case err != nil:
 		respond(c, http.StatusInternalServerError, "could not create upload session", err)
 		return
 	}

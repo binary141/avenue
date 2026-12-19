@@ -449,7 +449,16 @@ func (s *Server) UploadToSharedFolder(c *gin.Context) {
 		return
 	}
 
-	if err := db.UpdateUsage(creatorID, total); err != nil {
+	// The quota is checked again as the usage is applied: concurrent uploads
+	// each passed the earlier check on their own.
+	if err := db.AddUsageWithinQuota(creatorID, total); err != nil {
+		if rollbackErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, creatorIDStr); rollbackErr != nil {
+			logger.Errorf("shared folder upload rollback after usage update failure: %v", rollbackErr)
+		}
+		if errors.Is(err, db.ErrQuotaExceeded) {
+			respond(c, http.StatusUnprocessableEntity, "", errors.New("creator quota reached"))
+			return
+		}
 		respond(c, http.StatusInternalServerError, "", err)
 		return
 	}

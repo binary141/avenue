@@ -235,6 +235,29 @@ func GetUserUsage(id int64) (int64, error) {
 	return spaceUsed, nil
 }
 
+// AddUsageWithinQuota adds delta bytes to userID's usage only if the result
+// stays within their quota (0 means unlimited), and returns ErrQuotaExceeded
+// otherwise. Checking and adding in one statement means concurrent uploads
+// can't each pass a separate check and together overshoot the quota.
+func AddUsageWithinQuota(userID int64, delta int64) error {
+	res, err := DB.Exec(`
+		UPDATE users SET space_used = space_used + $2, updated_at = now()
+		WHERE id = $1 AND deleted_at IS NULL
+		  AND CASE WHEN quota = 0 THEN true ELSE space_used + $2 <= quota END
+	`, userID, delta)
+	if err != nil {
+		return fmt.Errorf("unable to add usage (userID '%d', delta '%d'): %w", userID, delta, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("unable to add usage (userID '%d', delta '%d'): %w", userID, delta, err)
+	}
+	if n == 0 {
+		return ErrQuotaExceeded
+	}
+	return nil
+}
+
 func UpdateUsage(userID int64, delta int64) error {
 	_, err := DB.Exec(`
 		UPDATE users SET space_used = GREATEST(0, space_used + $2), updated_at=now() WHERE id=$1 AND deleted_at IS NULL

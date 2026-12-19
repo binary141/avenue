@@ -359,13 +359,18 @@ func (s *Server) Upload(c *gin.Context) {
 	}
 
 	// CreateFile applied a FileSize of 0 to the usage, so the real size is
-	// applied here exactly once.
-	err = db.UpdateUsage(userIDInt, total)
+	// applied here exactly once. The quota is checked again as it's applied:
+	// concurrent uploads each passed the earlier check on their own.
+	err = db.AddUsageWithinQuota(userIDInt, total)
 	if err != nil {
 		// Usage was never applied, so removing the record and blob leaves
 		// nothing behind that quota accounting would miss.
 		if deleteErr := s.abortUpload(nil, shared.BlobPath(fileID), fileID, userID); deleteErr != nil {
 			logger.Errorf("upload rollback after usage update failure: %v", deleteErr)
+		}
+		if errors.Is(err, db.ErrQuotaExceeded) {
+			respond(c, http.StatusUnprocessableEntity, "", errors.New("max quota reached. Please delete files to be able to upload files"))
+			return
 		}
 		respond(c, http.StatusInternalServerError, "could not update user quota usage", err)
 		return

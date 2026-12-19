@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -487,32 +486,14 @@ func TestUploadSessionSweeperRemovesAbandonedSession(t *testing.T) {
 func TestInitUploadEnforcesQuota(t *testing.T) {
 	t.Parallel()
 	client, h, _ := authedUser(t)
-
-	login, err := client.Login(http.Header{}, sdk.LoginRequest{
-		Email:    getenv("AVENUE_TEST_ADMIN_EMAIL", "root@gmail.com"),
-		Password: getenv("AVENUE_TEST_ADMIN_PASSWORD", "password"),
-	})
-	if err != nil {
-		t.Skipf("skipping: could not log in as admin to set a quota: %v", err)
-	}
-	adminH := authHeader(login.SessionID)
-	logoutOnCleanup(t, client, adminH)
-
-	profile, err := client.GetProfile(h)
-	if err != nil {
-		t.Fatalf("GetProfile: %v", err)
-	}
 	const quota = int64(10)
-	quotaValue := quota
-	update := sdk.UpdateProfileRequest{ID: profile.ID, FirstName: &profile.FirstName, LastName: &profile.LastName, Quota: &quotaValue}
-	if _, err := client.UpdateProfileByID(adminH, strconv.FormatInt(profile.ID, 10), update); err != nil {
-		t.Skipf("skipping: admin could not set the user's quota: %v", err)
-	}
+	setQuota(t, client, h, quota)
 
-	_, err = client.InitUpload(h, sdk.InitUploadRequest{Name: "too-big.bin", Size: quota + 1})
+	_, err := client.InitUpload(h, sdk.InitUploadRequest{Name: "too-big.bin", Size: quota + 1})
 	wantStatus(t, "init larger than the quota", err, http.StatusRequestEntityTooLarge)
 
-	// A session that is only started does not use up quota.
+	// A session that is only started reserves quota but doesn't use it, and
+	// cancelling it gives the reservation back.
 	pending := initUpload(t, client, h, uniqueName("quota-pending")+".bin", quota, "")
 	if err := client.CancelUpload(h, pending.UploadID); err != nil {
 		t.Fatalf("CancelUpload: %v", err)

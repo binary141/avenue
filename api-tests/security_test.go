@@ -2,6 +2,7 @@ package apitests
 
 import (
 	"bytes"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -255,4 +256,59 @@ func TestEmailsAreComparedCaseInsensitively(t *testing.T) {
 	// And so is signing in with it.
 	_, h := uaLogin(t, client, strings.ToUpper(email), uaPassword, false)
 	logout(t, client, h)
+}
+
+// The caller's access to the upload's parent folder is checked when the file
+// part arrives. A parent field sent after the file must not be able to move
+// the new file into a folder the caller can't write to.
+func TestUploadRejectsParentAfterFile(t *testing.T) {
+	t.Parallel()
+	client, a, _, c := sharedUsers(t)
+	alice, carol := a.h, c.h
+
+	victimFolder := mustCreateFolder(t, client, alice, uniqueName("victim"), "")
+	t.Cleanup(func() { cleanupFolder(t, client, alice, victimFolder) })
+	name := uniqueName("planted") + ".txt"
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", name)
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := fw.Write([]byte("not alice's")); err != nil {
+		t.Fatalf("write file part: %v", err)
+	}
+	if err := mw.WriteField("parent", victimFolder); err != nil {
+		t.Fatalf("WriteField: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, baseURL()+"/v1/file", &body)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	for k, v := range carol {
+		req.Header[k] = v
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /v1/file: %v", err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("upload with parent after file status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+	}
+	if item := findItem(listFolder(t, client, alice, victimFolder).Items, sdk.FolderItemTypeFile, name); item != nil {
+		cleanupFile(t, client, alice, item.UUID)
+		t.Errorf("file %q was planted in a folder the uploader can't write to", name)
+	}
+	if item := findItem(listRoot(t, client, carol), sdk.FolderItemTypeFile, name); item != nil {
+		cleanupFile(t, client, carol, item.UUID)
+		t.Errorf("rejected upload %q was left behind in the uploader's root", name)
+	}
 }

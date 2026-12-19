@@ -269,6 +269,32 @@ func TestSetupRoutesPublicAndSecuredRoutes(t *testing.T) {
 	}
 }
 
+// Every response, including errors and unknown routes, carries the browser
+// hardening headers.
+// Not parallel: t.Setenv mutates process environment.
+func TestSetupServerSetsSecurityHeaders(t *testing.T) {
+	s := newRoutedServer(t, "")
+
+	want := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": contentSecurityPolicy,
+	}
+
+	for _, path := range []string{"/ping", "/v1/ping", "/nope"} {
+		t.Run(path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			for header, value := range want {
+				if got := w.Header().Get(header); got != value {
+					t.Errorf("%s = %q, want %q", header, got, value)
+				}
+			}
+		})
+	}
+}
+
 // A cross-site request must be refused (403) before it reaches the session
 // check, while same-origin browsers, trusted origins and non-browser clients
 // fall through to the session check (401 here, as no session is sent). With

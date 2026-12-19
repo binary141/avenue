@@ -161,6 +161,26 @@ func TestFileAndFolderRoutes(t *testing.T) {
 			wantBody:   `{"fileIds":null,"folderIds":["b"],"parent":"p-1"}`,
 		},
 		{
+			name: "BulkMove with a conflict strategy",
+			call: func(c *Client) error {
+				_, err := c.BulkMove(http.Header{}, BulkMoveRequest{FileIDs: []string{"a"}, Parent: "p-1", Conflict: ConflictSkip})
+				return err
+			},
+			wantMethod: http.MethodPatch,
+			wantURI:    "/v1/files/bulk-move",
+			wantBody:   `{"fileIds":["a"],"folderIds":null,"parent":"p-1","conflict":"skip"}`,
+		},
+		{
+			name: "MoveFileWithConflict",
+			call: func(c *Client) error {
+				_, err := c.MoveFileWithConflict(http.Header{}, "u-1", "p-1", ConflictReplace)
+				return err
+			},
+			wantMethod: http.MethodPatch,
+			wantURI:    "/v1/file/u-1/move",
+			wantBody:   `{"parent":"p-1","conflict":"replace"}`,
+		},
+		{
 			name:       "EmptyTrash",
 			call:       func(c *Client) error { return c.EmptyTrash(http.Header{}) },
 			wantMethod: http.MethodPost,

@@ -101,6 +101,15 @@ func TestRequestBindingTags(t *testing.T) {
 		{name: "zip request non uuid folder id", req: &sdk.DownloadFilesZipRequest{FolderIDs: []string{"nope"}}, wantErr: true},
 		{name: "zip request at the id limit", req: &sdk.DownloadFilesZipRequest{FileIDs: repeatUUID(sdk.MaxZipDownloadIDs)}},
 		{name: "zip request over the id limit", req: &sdk.DownloadFilesZipRequest{FileIDs: repeatUUID(sdk.MaxZipDownloadIDs + 1)}, wantErr: true},
+
+		{name: "move request with a strategy", req: &sdk.BulkMoveRequest{Conflict: sdk.ConflictSkip}},
+		{name: "move request with an unknown strategy", req: &sdk.BulkMoveRequest{Conflict: "overwrite"}, wantErr: true},
+		{name: "move file request with a strategy", req: &sdk.MoveFileRequest{Conflict: sdk.ConflictReplace}},
+		{name: "move file request with an unknown strategy", req: &sdk.MoveFileRequest{Conflict: "overwrite"}, wantErr: true},
+		{name: "init upload with replace", req: &sdk.InitUploadRequest{Name: "a", Size: 1, Conflict: sdk.ConflictReplace}},
+		{name: "init upload can't skip", req: &sdk.InitUploadRequest{Name: "a", Size: 1, Conflict: sdk.ConflictSkip}, wantErr: true},
+		{name: "upload query with fail", req: &sdk.UploadFileQuery{Conflict: sdk.ConflictFail}},
+		{name: "upload query can't skip", req: &sdk.UploadFileQuery{Conflict: sdk.ConflictSkip}, wantErr: true},
 	}
 
 	for _, tt := range tests {

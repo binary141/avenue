@@ -16,8 +16,10 @@ import (
 // nextAvailableFileName returns name unchanged if no non-deleted sibling in
 // parentID has the same (name, extension), otherwise appends " (N)" using the
 // lowest N not already taken by a sibling — the same scheme desktop file
-// managers use for duplicate uploads.
-func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (string, error) {
+// managers use for duplicate uploads. Every user has their own root, so for
+// parentID "" only ownerID's root files are siblings; counting other users'
+// would rename uploads needlessly and reveal which names they have.
+func nextAvailableFileName(q sqlx.Queryer, parentID string, ownerID int64, name, extension string) (string, error) {
 	query := `
 		SELECT name FROM files
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $2) AND extension=$1 AND deleted_at IS NULL
@@ -25,9 +27,9 @@ func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (st
 	args := []any{extension, parentID}
 	if parentID == "" {
 		query = `
-		SELECT name FROM files WHERE parent_id IS NULL AND extension=$1 AND deleted_at IS NULL
+		SELECT name FROM files WHERE parent_id IS NULL AND created_by = $2 AND extension=$1 AND deleted_at IS NULL
 	`
-		args = []any{extension}
+		args = []any{extension, ownerID}
 	}
 	rows, err := q.Query(query, args...)
 	if err != nil {
@@ -92,7 +94,7 @@ func createFileTx(tx *sqlx.Tx, file *sdk.File) error {
 		file.UUID = uuid.NewString()
 	}
 
-	name, err := nextAvailableFileName(tx, file.Parent, file.Name, file.Extension)
+	name, err := nextAvailableFileName(tx, file.Parent, file.CreatedBy, file.Name, file.Extension)
 	if err != nil {
 		return fmt.Errorf("unable to create file: %w", err)
 	}

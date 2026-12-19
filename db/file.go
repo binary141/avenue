@@ -16,8 +16,10 @@ import (
 // nextAvailableFileName returns name unchanged if no non-deleted sibling in
 // parentID has the same (name, extension), otherwise appends " (N)" using the
 // lowest N not already taken by a sibling — the same scheme desktop file
-// managers use for duplicate uploads.
-func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (string, error) {
+// managers use for duplicate uploads. Every user has their own root, so for
+// parentID "" only ownerID's root files are siblings; counting other users'
+// would rename uploads needlessly and reveal which names they have.
+func nextAvailableFileName(q sqlx.Queryer, parentID string, ownerID int64, name, extension string) (string, error) {
 	query := `
 		SELECT name FROM files
 		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $2) AND extension=$1 AND deleted_at IS NULL
@@ -25,9 +27,9 @@ func nextAvailableFileName(q sqlx.Queryer, parentID, name, extension string) (st
 	args := []any{extension, parentID}
 	if parentID == "" {
 		query = `
-		SELECT name FROM files WHERE parent_id IS NULL AND extension=$1 AND deleted_at IS NULL
+		SELECT name FROM files WHERE parent_id IS NULL AND created_by = $2 AND extension=$1 AND deleted_at IS NULL
 	`
-		args = []any{extension}
+		args = []any{extension, ownerID}
 	}
 	rows, err := q.Query(query, args...)
 	if err != nil {
@@ -92,7 +94,7 @@ func createFileTx(tx *sqlx.Tx, file *sdk.File) error {
 		file.UUID = uuid.NewString()
 	}
 
-	name, err := nextAvailableFileName(tx, file.Parent, file.Name, file.Extension)
+	name, err := nextAvailableFileName(tx, file.Parent, file.CreatedBy, file.Name, file.Extension)
 	if err != nil {
 		return fmt.Errorf("unable to create file: %w", err)
 	}
@@ -139,10 +141,7 @@ func GetFileByID(id, creatorID string) (*sdk.File, error) {
 // own the folder it lives in, or it (or a folder above it) has been shared
 // with them. Callers that go on to change the file must enforce a higher
 // access level themselves — UpdateFile and the Trash/Purge functions do.
-//
-// The parent folder's UUID is included (via a join) so callers that fetch a
-// file and pass it straight to UpdateFile don't accidentally null out
-// parent_id — UpdateFile treats an empty Parent as "move to root".
+// The parent folder's UUID is included (via a join).
 func GetFileByIDForUser(id, userID string) (*sdk.File, error) {
 	var f sdk.File
 	var parent, checksum sql.NullString
@@ -454,18 +453,15 @@ func SearchChildFiles(parentID, userID, namePrefix string) ([]sdk.File, error) {
 }
 
 // UpdateFile updates a file's metadata if userID has edit access to it (owns
-// it, or has an editor grant on it or a folder above it). It does not check
-// access to a new parent, so callers that move a file must do that
-// themselves — see BulkMove.
+// it, or has an editor grant on it or a folder above it). f.Parent is ignored:
+// moving a file needs edit access to the destination too, which only BulkMove
+// checks, so it is the only way to change a file's folder.
 func UpdateFile(f sdk.File, userID string) error {
 	res, err := DB.Exec(`
-		UPDATE files SET name=$2, extension=$3, mime_type=$4, file_size=$5, checksum=$7,
-			parent_id = CASE WHEN $6 = '' THEN NULL
-			                 ELSE (SELECT id FROM folders WHERE uuid = $6)
-			            END
+		UPDATE files SET name=$2, extension=$3, mime_type=$4, file_size=$5, checksum=$6
 		WHERE uuid=$1
-		  AND file_access(id, $8::BIGINT) >= $9
-	`, f.UUID, f.Name, f.Extension, f.MimeType, f.FileSize, f.Parent, sql.NullString{String: f.Checksum, Valid: f.Checksum != ""}, userID, AccessEditor)
+		  AND file_access(id, $7::BIGINT) >= $8
+	`, f.UUID, f.Name, f.Extension, f.MimeType, f.FileSize, sql.NullString{String: f.Checksum, Valid: f.Checksum != ""}, userID, AccessEditor)
 	if err != nil {
 		return fmt.Errorf("unable to update file (userID '%s'): %w", userID, err)
 	}

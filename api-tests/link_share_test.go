@@ -3,6 +3,7 @@ package apitests
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -686,5 +687,53 @@ func TestFolderLinkUpload(t *testing.T) {
 		if file.Name == bigName {
 			t.Errorf("oversized upload %q was left behind in the folder", bigName)
 		}
+	}
+}
+
+// Files in a tree all belong to the tree's owner. A visitor who happens to be
+// signed in while using a public upload link must not end up owning a file
+// inside someone else's folder, or paying for it from their own quota.
+func TestSignedInVisitorUploadViaLinkBelongsToLinkOwner(t *testing.T) {
+	t.Parallel()
+	client, ownerH, _ := authedUser(t)
+	_, visitorH, _ := authedUser(t)
+
+	folderID := mustCreateFolder(t, client, ownerH, uniqueName("dropbox"), "")
+	link, err := client.CreateFolderShareLink(ownerH, folderID, sdk.CreateShareLinkRequest{AllowUpload: true})
+	if err != nil {
+		t.Fatalf("create upload link: %v", err)
+	}
+
+	name := uniqueName("visitor-upload") + ".txt"
+	const content = "dropped off"
+	if err := client.UploadToSharedFolder(visitorH, link.Token, name, strings.NewReader(content), ""); err != nil {
+		t.Fatalf("signed-in upload through the link: %v", err)
+	}
+
+	owner, err := client.GetProfile(ownerH)
+	if err != nil {
+		t.Fatalf("GetProfile(owner): %v", err)
+	}
+	visitor, err := client.GetProfile(visitorH)
+	if err != nil {
+		t.Fatalf("GetProfile(visitor): %v", err)
+	}
+
+	contents, err := client.GetSharedFolderContents(http.Header{}, link.Token)
+	if err != nil {
+		t.Fatalf("GetSharedFolderContents: %v", err)
+	}
+	idx := slices.IndexFunc(contents.Files, func(f sdk.File) bool { return f.Name == name })
+	if idx < 0 {
+		t.Fatalf("uploaded file %q missing from the shared folder: %+v", name, contents.Files)
+	}
+	if got := contents.Files[idx].CreatedBy; got != owner.ID {
+		t.Errorf("created_by = %d, want the link owner %d (visitor is %d)", got, owner.ID, visitor.ID)
+	}
+	if owner.SpaceUsed != int64(len(content)) {
+		t.Errorf("owner space used = %d, want %d", owner.SpaceUsed, len(content))
+	}
+	if visitor.SpaceUsed != 0 {
+		t.Errorf("visitor space used = %d, want 0", visitor.SpaceUsed)
 	}
 }

@@ -156,7 +156,8 @@ export const useUsersStore = defineStore('users', () => {
     }
     // updateUser edits the user named by req.id, which may be someone else when
     // an admin is editing them. Only the signed-in user's record is kept here.
-    async function updateUser(req: Partial<Omit<User, 'id'>> & { id: number | string }) {
+    // Changing your own email needs currentPassword.
+    async function updateUser(req: Partial<Omit<User, 'id'>> & { id: number | string; currentPassword?: string }) {
         userData.value.loading = true;
         const response = await api({ url: `v1/user/${req.id}`, method: 'PATCH', json: req})
         userData.value.loading = false;

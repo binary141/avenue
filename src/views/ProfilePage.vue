@@ -50,7 +50,7 @@
         <span v-if="passwordMismatch" class="field-error">Passwords need to match</span>
       </div>
 
-      <div v-if="password" class="flex flex-col gap-3">
+      <div v-if="needsCurrentPassword" class="flex flex-col gap-3">
         <label>Current Password</label>
 
         <div class="relative">
@@ -113,14 +113,21 @@ const isEmailDirty = computed(() => email.value !== originalEmail.value)
 const isFNameDirty = computed(() => fName.value !== originalFName.value)
 const isLNameDirty = computed(() => lName.value !== originalLName.value)
 
+// Changing the email or password needs the current password.
+const needsCurrentPassword = computed(() => password.value !== '' || isEmailDirty.value)
+
 const passwordMismatch = computed(() =>
   password.value !== '' && passwordConfirmation.value !== '' && password.value !== passwordConfirmation.value
 )
 
 // validatePasswordChange returns the first problem with the password fields,
-// or undefined when no password change is requested or it is valid. It runs
-// before any request so a bad password never saves a half-finished profile.
+// or undefined when they are valid for the requested change. It runs before
+// any request so a bad password never saves a half-finished profile.
 function validatePasswordChange(): string | undefined {
+  if (needsCurrentPassword.value && !currentPassword.value) {
+    return "Current password is required"
+  }
+
   if (!password.value) {
     return undefined
   }
@@ -132,10 +139,6 @@ function validatePasswordChange(): string | undefined {
   const minPasswordLen = 8
   if (password.value.length < minPasswordLen) {
     return `Password needs to be at least ${minPasswordLen} characters long`
-  }
-
-  if (!currentPassword.value) {
-    return "Current password is required"
   }
 
   return undefined
@@ -158,7 +161,7 @@ async function updateProfile() {
 
   submitting.value = true
 
-  const profileChanges: { firstName?: string | null; lastName?: string | null; email?: string } = {}
+  const profileChanges: { firstName?: string | null; lastName?: string | null; email?: string; currentPassword?: string } = {}
   if (isFNameDirty.value) {
     profileChanges.firstName = fName.value
   }
@@ -169,6 +172,7 @@ async function updateProfile() {
 
   if (isEmailDirty.value) {
     profileChanges.email = email.value
+    profileChanges.currentPassword = currentPassword.value
   }
 
   if (Object.keys(profileChanges).length > 0) {

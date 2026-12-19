@@ -133,6 +133,37 @@ func TestSessionCookieAuthenticatesAndRolls(t *testing.T) {
 	if !refreshed.HttpOnly {
 		t.Error("session cookie must be HttpOnly")
 	}
+	if refreshed.SameSite != http.SameSiteLaxMode {
+		t.Errorf("session cookie SameSite = %v, want Lax", refreshed.SameSite)
+	}
+}
+
+// A browser on another site must not be able to make a signed-in user's
+// session do anything (CSRF), even though the browser attaches the cookie.
+func TestCrossSiteWriteWithSessionCookieIsForbidden(t *testing.T) {
+	t.Parallel()
+
+	_, h := authedClient(t)
+	cookie := &http.Cookie{Name: "session_id", Value: tokenOf(h)}
+
+	// What an auto-submitting <form enctype="text/plain"> on another site sends.
+	req, err := http.NewRequest(http.MethodPost, baseURL()+"/v1/folder", strings.NewReader(`{"name":"csrf","x":"="}`))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("Origin", "http://evil.invalid")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /v1/folder: %v", err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site POST /v1/folder status = %d, want %d", resp.StatusCode, http.StatusForbidden)
+	}
 }
 
 func TestQueryTokenOnlyAcceptedOnDownloadRoutes(t *testing.T) {

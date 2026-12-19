@@ -181,6 +181,17 @@ func (s *Server) Upload(c *gin.Context) {
 
 		switch part.FormName() {
 		case "parent":
+			// The caller's access to parent is checked when the file part
+			// arrives, so a parent sent after it would skip that check.
+			if fileSeen {
+				if fileID != "" {
+					if err := s.abortUpload(nil, shared.BlobPath(fileID), fileID, userID); err != nil {
+						logger.Errorf("upload rollback after late parent field: %v", err)
+					}
+				}
+				respond(c, http.StatusBadRequest, "the parent field must come before the file", nil)
+				return
+			}
 			// Read one byte past the max so an oversized value is rejected
 			// instead of silently truncated into a different folder UUID.
 			buf, err := io.ReadAll(io.LimitReader(part, maxParentFieldBytes+1))

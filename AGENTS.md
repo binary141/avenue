@@ -57,10 +57,11 @@ Go module `github.com/binary141/avenue`, rooted at the repository root (one modu
 - `docker-compose.yml`, `docker-compose.override.yml`, `Dockerfile`, `Dockerfile.local` - Dev/prod environments. `docker-compose.yml` is dev-only; the override (auto-loaded) adds the source mount for hot reload. `Dockerfile.local` has the `live-dev` hot-reload stage; `Dockerfile` builds the frontend and the `prod` binary
 
 ## Key Endpoints
-Defined in `handlers/http.go`. Public (no session): `/ping`, `/login` (takes `clientType`: `web` by default, `mobile`, or `cli`), `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, and share links under `/api/share/:token` and `/api/share/folder/:token/...`.
+Defined in `handlers/http.go`. Public (no session): `/ping`, `/login` (takes `clientType`: `web` by default, `mobile`, or `cli`), `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, share links under `/api/share/:token` and `/api/share/folder/:token/...`, and single-use download links at `/api/download/:token`. Sessions are only accepted from the `Authorization: Token <id>` header or the session cookie, never a URL query param.
 
 Authenticated, under `/v1`:
 - `/v1/file`, `/v1/file/:fileID`, `/v1/files/...` (zip, bulk-delete/restore/move) - Files
+- `/v1/file/:fileID/download-link` - Issue a single-use download link (for clients without a cookie that must download by navigating to a URL)
 - `/v1/upload/...` - Chunked upload sessions
 - `/v1/folder`, `/v1/folder/list/:folderID` - Folders
 - `/v1/folder/files/:fileName`, `/v1/folder/:folderID/files/:fileName` - File search (root, or within a folder)

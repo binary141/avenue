@@ -140,7 +140,7 @@ func (s *Server) Logout(c *gin.Context) {
 	const deleteCookie = -1
 	setSessionCookies(c, "", "", deleteCookie)
 
-	// sessionCheck also accepts the ambient session cookie, so a cross-site
+	// checkSession also accepts the ambient session cookie, so a cross-site
 	// logout is stopped by the SameSite cookie attribute and the cross-origin
 	// check in SetupRoutes, not by this handler.
 	sessID, err := shared.GetSessionIDFromContext(c.Request.Context())

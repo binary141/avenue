@@ -20,21 +20,19 @@ func TestRequestSessionToken(t *testing.T) {
 	sessionCookie := &http.Cookie{Name: string(shared.SESSIONCOOKIENAME), Value: "cookie-token"}
 
 	tests := []struct {
-		name       string
-		target     string
-		header     string
-		cookie     *http.Cookie
-		allowQuery bool
-		wantToken  string
-		wantOK     bool
+		name      string
+		target    string
+		header    string
+		cookie    *http.Cookie
+		wantToken string
+		wantOK    bool
 	}{
 		{name: "authorization header", target: "/x", header: "Token h-token", wantToken: "h-token", wantOK: true},
 		{name: "cookie only", target: "/x", cookie: sessionCookie, wantToken: "cookie-token", wantOK: true},
 		{name: "header wins over cookie", target: "/x", header: "Token h-token", cookie: sessionCookie, wantToken: "h-token", wantOK: true},
-		{name: "query token ignored when not allowed", target: "/x?token=q-token", wantOK: false},
-		{name: "query token used when allowed", target: "/x?token=q-token", allowQuery: true, wantToken: "q-token", wantOK: true},
-		{name: "query token wins over cookie when allowed", target: "/x?token=q-token", cookie: sessionCookie, allowQuery: true, wantToken: "q-token", wantOK: true},
-		{name: "query not allowed falls back to cookie", target: "/x?token=q-token", cookie: sessionCookie, wantToken: "cookie-token", wantOK: true},
+		// Tokens in URLs leak into logs and history, so the query is never read.
+		{name: "query token ignored", target: "/x?token=q-token", wantOK: false},
+		{name: "query token ignored in favor of the cookie", target: "/x?token=q-token", cookie: sessionCookie, wantToken: "cookie-token", wantOK: true},
 		{name: "malformed header falls back to cookie", target: "/x", header: "Bearer nope", cookie: sessionCookie, wantToken: "cookie-token", wantOK: true},
 		{name: "empty cookie value rejected", target: "/x", cookie: &http.Cookie{Name: string(shared.SESSIONCOOKIENAME), Value: ""}, wantOK: false},
 		{name: "unrelated cookie ignored", target: "/x", cookie: &http.Cookie{Name: "other", Value: "v"}, wantOK: false},
@@ -55,7 +53,7 @@ func TestRequestSessionToken(t *testing.T) {
 				c.Request.AddCookie(tt.cookie)
 			}
 
-			token, ok := requestSessionToken(c, tt.allowQuery)
+			token, ok := requestSessionToken(c)
 			if ok != tt.wantOK || token != tt.wantToken {
 				t.Errorf("requestSessionToken() = (%q, %v), want (%q, %v)", token, ok, tt.wantToken, tt.wantOK)
 			}
@@ -69,15 +67,15 @@ func TestSessionCheckRejectsWithoutCredentials(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name       string
-		target     string
-		header     string
-		allowQuery bool
+		name   string
+		target string
+		header string
 	}{
 		{name: "no credentials", target: "/v1/ping"},
 		{name: "malformed authorization header", target: "/v1/ping", header: "Bearer abc"},
 		{name: "doubled Token prefix", target: "/v1/ping", header: "Token Token abc"},
-		{name: "query token refused on default middleware", target: "/v1/ping?token=abc"},
+		{name: "query token refused", target: "/v1/ping?token=abc"},
+		{name: "query token refused on a download route", target: "/v1/file/abc?token=abc"},
 	}
 
 	for _, tt := range tests {
@@ -87,7 +85,8 @@ func TestSessionCheckRejectsWithoutCredentials(t *testing.T) {
 			reached := false
 
 			r := gin.New()
-			r.GET("/v1/ping", s.sessionCheck(false), func(c *gin.Context) { reached = true })
+			r.GET("/v1/ping", s.checkSession, func(c *gin.Context) { reached = true })
+			r.GET("/v1/file/:fileID", s.checkSession, func(c *gin.Context) { reached = true })
 
 			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
 			if tt.header != "" {

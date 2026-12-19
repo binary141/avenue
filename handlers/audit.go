@@ -74,7 +74,7 @@ func recoverAuditPanic(count int) {
 // may pass zero bodies, which records nothing; an action with no detail is
 // recorded by passing a nil body.
 //
-// The actor comes from the request: routes behind sessionCheck have the user in
+// The actor comes from the request: routes behind checkSession have the user in
 // context, and public routes resolve the session token in the background, so
 // anonymous visitors are recorded with user ID 0. Login is the exception: its
 // actor isn't known from the request, so it uses recordAudits directly.
@@ -97,7 +97,7 @@ func (s *Server) recordAudit(c *gin.Context, eventType audit.EventType, bodies .
 
 	// Public routes read the token here, but the session lookup is a database
 	// read, so it happens in the background with the write.
-	token, _ := requestSessionToken(c, false)
+	token, _ := requestSessionToken(c)
 	events := auditEvents(eventType, 0, ip, bodies)
 	go func() {
 		defer recoverAuditPanic(len(events))

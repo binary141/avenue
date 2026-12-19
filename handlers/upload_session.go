@@ -27,12 +27,6 @@ import (
 // blobFileMode is the permission for upload blobs opened for chunk writes.
 const blobFileMode = 0o644
 
-type initUploadRequest struct {
-	Name   string `json:"name" binding:"required"`
-	Size   int64  `json:"size" binding:"required"`
-	Parent string `json:"parent"`
-}
-
 type initUploadResponse struct {
 	UploadID       string          `json:"uploadId"`
 	BytesReceived  int64           `json:"bytesReceived"`
@@ -72,7 +66,7 @@ func (s *Server) InitUpload(c *gin.Context) {
 		return
 	}
 
-	var req initUploadRequest
+	var req sdk.InitUploadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respond(c, http.StatusBadRequest, "invalid request", err)
 		return

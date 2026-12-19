@@ -25,6 +25,23 @@ type RegisterRequest struct {
 	Email     string `json:"email" binding:"required,email,min=4,max=512"`
 }
 
+// UserPathRequest names the user in a route such as /v1/users/:userID. The
+// route always supplies the ID.
+type UserPathRequest struct {
+	UserID int64 `uri:"userID" binding:"required,min=1"`
+}
+
+// ProfilePathRequest is the optional :userID of PATCH /v1/user/:userID. The
+// PUT /v1/user/profile route has none, and means the caller's own profile.
+type ProfilePathRequest struct {
+	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
+}
+
+// SessionPathRequest names the session in /v1/user/sessions/:sessionID.
+type SessionPathRequest struct {
+	SessionID int64 `uri:"sessionID" binding:"required,min=1"`
+}
+
 type CreateUserRequest struct {
 	Email     string  `json:"email" binding:"required,email,min=4,max=512"`
 	Password  *string `json:"password,omitempty" binding:"required_without=SendEmail,omitempty,min=8,max=128"`

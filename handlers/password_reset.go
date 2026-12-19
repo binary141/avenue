@@ -163,9 +163,7 @@ func (s *Server) ResetPassword(c *gin.Context) {
 }
 
 func (s *Server) AdminSendPasswordReset(c *gin.Context) {
-	var path struct {
-		UserID int64 `uri:"userID" binding:"required,min=1"`
-	}
+	var path sdk.UserPathRequest
 	if err := c.ShouldBindUri(&path); err != nil {
 		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid user id: %w", err))
 		return

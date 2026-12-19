@@ -31,11 +31,6 @@ var errInvalidCredentials = errors.New("invalid credentials")
 // emails are registered.
 const dummyPasswordHash = "$2a$10$En3Sc1SUafdCuiJkeqpQ/eFlYNEGbXCfMFZePoJzWEqEeah/INmPW" // bcrypt of a throwaway password, cost 10
 
-// profilePath is bound from the :userID route param, when the route has one.
-type profilePath struct {
-	UserID int64 `uri:"userID" binding:"omitempty,min=1"`
-}
-
 func (s *Server) LoginMeta(c *gin.Context) {
 	// The wire format stays a "true"/"false" string for existing clients.
 	enabled := shared.GetEnvBool(shared.ENVREGISTRATIONENABLED, false)
@@ -357,9 +352,7 @@ func (s *Server) GetDeletedUsers(c *gin.Context) {
 // DeleteUser soft-deletes an account and trashes everything it owns. The
 // sweeper purges the account after userPurgeRetention unless it's restored.
 func (s *Server) DeleteUser(c *gin.Context) {
-	var path struct {
-		UserID int64 `uri:"userID" binding:"required,min=1"`
-	}
+	var path sdk.UserPathRequest
 	if err := c.ShouldBindUri(&path); err != nil {
 		respond(c, http.StatusBadRequest, "", err)
 		return
@@ -427,9 +420,7 @@ func (s *Server) DeleteUser(c *gin.Context) {
 // for the sweeper. The files and folders are removed in the background, and the
 // account goes last, so the response is 202 while that runs.
 func (s *Server) PurgeUser(c *gin.Context) {
-	var path struct {
-		UserID int64 `uri:"userID" binding:"required,min=1"`
-	}
+	var path sdk.UserPathRequest
 	if err := c.ShouldBindUri(&path); err != nil {
 		respond(c, http.StatusBadRequest, "", err)
 		return
@@ -462,9 +453,7 @@ func (s *Server) PurgeUser(c *gin.Context) {
 // RestoreUser brings a soft-deleted account back, along with the files and
 // folders its deletion trashed.
 func (s *Server) RestoreUser(c *gin.Context) {
-	var path struct {
-		UserID int64 `uri:"userID" binding:"required,min=1"`
-	}
+	var path sdk.UserPathRequest
 	if err := c.ShouldBindUri(&path); err != nil {
 		respond(c, http.StatusBadRequest, "", err)
 		return
@@ -534,7 +523,7 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	var path profilePath
+	var path sdk.ProfilePathRequest
 	if err := c.ShouldBindUri(&path); err != nil {
 		respond(c, http.StatusBadRequest, "", err)
 		return

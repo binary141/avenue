@@ -63,9 +63,7 @@ func (s *Server) RevokeSession(c *gin.Context) {
 		return
 	}
 
-	var path struct {
-		SessionID int64 `uri:"sessionID" binding:"required,min=1"`
-	}
+	var path sdk.SessionPathRequest
 	if err := c.ShouldBindUri(&path); err != nil {
 		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid session id: %w", err))
 		return

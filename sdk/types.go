@@ -228,8 +228,8 @@ type MessageResponse struct {
 // InitUploadRequest starts a chunked upload session (POST /v1/upload).
 // Parent is the destination folder's UUID, or "" for the root folder.
 type InitUploadRequest struct {
-	Name   string `json:"name"`
-	Size   int64  `json:"size"`
+	Name   string `json:"name" binding:"required"`
+	Size   int64  `json:"size" binding:"required"`
 	Parent string `json:"parent,omitempty"`
 }
 

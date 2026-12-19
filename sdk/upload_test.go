@@ -217,7 +217,7 @@ func TestUploadChunkConflictReturnsServerOffset(t *testing.T) {
 }
 
 // UploadFileChunked must follow init -> chunks -> complete, with the init body
-// matching handlers' initUploadRequest (name, size, parent), and return the
+// matching handlers' sdk.InitUploadRequest (name, size, parent), and return the
 // File that complete responds with.
 func TestUploadFileChunkedProtocol(t *testing.T) {
 	t.Parallel()

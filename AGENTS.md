@@ -14,7 +14,6 @@ A Go (gin) backend with a Vue 3 + TypeScript frontend, deployed with Docker. The
 - `make build-api` - Build the Go API binary
 - `make build-api-prod` - Build the Go API binary with the `prod` tag (embeds the built frontend)
 - `make build-ui` - Build the frontend
-- `make build-image` - Build the production Docker image (`binary141/avenue:latest`); the Dockerfile builds the frontend itself
 
 ## Environment Variables
 Defaults below are the ones in code. `README.md` has the full table with descriptions.

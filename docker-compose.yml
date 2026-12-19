@@ -11,9 +11,10 @@ services:
       context: ./
       dockerfile: "${DOCKERFILE:-Dockerfile.local}"
       target: "${BACKEND_TARGET:-live-dev}"
-    # Dev builds get their own tag so they don't replace binary141/avenue:latest,
-    # which `make build-image` produces (override with BACKEND_IMAGE).
-    image: "${BACKEND_IMAGE:-avenue-backend-dev:latest}"
+    # The image name matches the one the release workflow publishes to, so
+    # `docker compose push` sends it there. This pushes to :latest, which is
+    # the tag release users pull. Override the whole name with BACKEND_IMAGE.
+    image: "${BACKEND_IMAGE:-ghcr.io/binary141/avenue:latest}"
 
     volumes:
       - ./uploads:/avenue/uploads

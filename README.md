@@ -71,11 +71,13 @@ make run           # run the API directly (go run .)
 
 ### Production image
 
+The production image is published to `ghcr.io/binary141/avenue` when a version tag (`v*`) is pushed. Pull a release:
+
 ```sh
-make build-image   # builds the production image (binary141/avenue:latest)
+docker pull ghcr.io/binary141/avenue:latest   # or a version tag such as :1.2.3
 ```
 
-The image builds the frontend and embeds it in the API binary, so no host-side frontend build is needed. Running it needs the database and root credentials, and a persistent uploads volume:
+The image embeds the built frontend in the API binary, so no host-side frontend build is needed. Running it needs the database and root credentials, and a persistent uploads volume:
 
 ```sh
 docker run -d -p 8080:8080 \
@@ -83,7 +85,7 @@ docker run -d -p 8080:8080 \
   -e ROOT_USER_EMAIL=... -e ROOT_USER_PASSWORD=... \
   -e ALLOWED_ORIGINS=https://files.example.com \
   -v avenue-uploads:/avenue/uploads \
-  binary141/avenue:latest
+  ghcr.io/binary141/avenue:latest
 ```
 
 Inside the image `UPLOAD_DIR` is `/avenue/uploads`, which the entrypoint creates and owns for `PUID:PGID` (default `1000:1000`). Mount a volume there so uploads survive container replacement.

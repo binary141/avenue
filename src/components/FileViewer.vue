@@ -24,7 +24,7 @@
         <!-- Image -->
         <img
           v-else-if="viewType === 'image'"
-          :src="blobUrl"
+          :src="previewUrl"
           :alt="file.name"
           class="max-w-full max-h-full object-contain"
         />
@@ -32,7 +32,7 @@
         <!-- PDF -->
         <iframe
           v-else-if="viewType === 'pdf'"
-          :src="blobUrl"
+          :src="previewUrl"
           class="w-full h-full border-0"
           title="PDF viewer"
         />
@@ -96,7 +96,7 @@ const TEXT_SIZE_LIMIT = 5 * 1024 * 1024;
 
 const loading = ref(false);
 const loadError = ref('');
-const blobUrl = ref('');
+const previewUrl = ref('');
 const textContent = ref('');
 
 const ext = computed(() => props.file.extension?.toLowerCase() ?? '');
@@ -107,6 +107,15 @@ const viewType = computed(() => {
   if (TEXT_EXTENSIONS.has(ext.value) && props.file.file_size <= TEXT_SIZE_LIMIT) return 'text';
   return 'unsupported';
 });
+
+function readAsDataURL(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
 
 async function loadPreview() {
   if (viewType.value === 'unsupported') return;
@@ -126,7 +135,11 @@ async function loadPreview() {
     } else {
       const blob = await response.blob();
       const mimeType = MIME_BY_EXT[ext.value] ?? 'application/octet-stream';
-      blobUrl.value = URL.createObjectURL(new Blob([blob], { type: mimeType }));
+      const typed = new Blob([blob], { type: mimeType });
+      // An SVG is a document that can run scripts. A blob: URL has this app's
+      // origin, so "open image in new tab" would run them with the user's
+      // session. A data: URL gets an opaque origin instead.
+      previewUrl.value = ext.value === 'svg' ? await readAsDataURL(typed) : URL.createObjectURL(typed);
     }
   } catch {
     loadError.value = 'An error occurred while loading the preview.';
@@ -145,7 +158,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (blobUrl.value) URL.revokeObjectURL(blobUrl.value);
+  if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value);
   document.removeEventListener('keydown', onKeyDown);
 });
 </script>

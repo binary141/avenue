@@ -41,6 +41,12 @@ var (
 // corsMaxAge is how long browsers may cache a CORS preflight response.
 const corsMaxAge = 12 * time.Hour
 
+// contentSecurityPolicy forbids framing the app (clickjacking), plugins, and
+// rewriting the base URL or form targets. Documents the SPA creates from blob:
+// URLs (file previews) inherit it. It deliberately leaves script/style/img
+// sources alone, so it can't break the UI or its previews.
+const contentSecurityPolicy = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+
 // readHeaderTimeout bounds how long a client may take to send request headers
 // (slowloris protection). Bodies are deliberately not bounded: uploads and
 // downloads can legitimately run for a long time.
@@ -91,6 +97,7 @@ func SetupServer() Server {
 		_ = r.SetTrustedProxies(nil)
 	}
 	r.Use(gin.Recovery())
+	r.Use(securityHeaders)
 	if !prod {
 		r.Use(gin.Logger())
 	}
@@ -102,6 +109,18 @@ func SetupServer() Server {
 		router: r,
 		audit:  audit.New(db.DB),
 	}
+}
+
+// securityHeaders sets browser hardening headers on every response: no MIME
+// sniffing (so an uploaded file is never reinterpreted as HTML or script), no
+// framing, and no Referer, since share-link URLs carry their token in the path.
+func securityHeaders(c *gin.Context) {
+	h := c.Writer.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", contentSecurityPolicy)
+	c.Next()
 }
 
 // ServeUI serves the embedded frontend, returning an error if the embedded

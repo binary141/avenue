@@ -558,7 +558,8 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 
 	// The users table's unique constraint is case sensitive, so this check is
 	// what keeps emails unique regardless of case.
-	if req.Email != nil && !strings.EqualFold(*req.Email, target.Email) {
+	emailChanges := req.Email != nil && !strings.EqualFold(*req.Email, target.Email)
+	if emailChanges {
 		isUnique, err := db.IsUniqueEmail(*req.Email)
 		if err != nil {
 			respond(c, http.StatusInternalServerError, "", err)
@@ -570,9 +571,20 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		}
 	}
 
-	if req.Password != nil && isSelf && (req.CurrentPassword == nil || *req.CurrentPassword == "") {
-		respond(c, http.StatusBadRequest, "", errors.New("current password is required"))
-		return
+	// Changing your own password or email needs your current password, so a
+	// stolen session can't lock the owner out: a new email would let the
+	// thief take the account over through "forgot password". Admins changing
+	// someone else's don't know it and don't need it.
+	needsCurrentPassword := isSelf && (req.Password != nil || emailChanges)
+	if needsCurrentPassword {
+		if req.CurrentPassword == nil || *req.CurrentPassword == "" {
+			respond(c, http.StatusBadRequest, "", errors.New("current password is required"))
+			return
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(target.Password), []byte(*req.CurrentPassword)); err != nil {
+			respond(c, http.StatusUnauthorized, "", errors.New("current password is incorrect"))
+			return
+		}
 	}
 
 	isDemotion := req.IsAdmin != nil && !*req.IsAdmin
@@ -605,15 +617,6 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 
 	var hashed []byte
 	if req.Password != nil {
-		// Only require the current password when users change their own password;
-		// admins resetting another user's password don't know it and shouldn't need to.
-		if isSelf {
-			if err := bcrypt.CompareHashAndPassword([]byte(target.Password), []byte(*req.CurrentPassword)); err != nil {
-				respond(c, http.StatusUnauthorized, "", errors.New("current password is incorrect"))
-				return
-			}
-		}
-
 		hashed, err = bcrypt.GenerateFromPassword([]byte(*req.Password), bcrypt.DefaultCost)
 		if err != nil {
 			respond(c, http.StatusInternalServerError, "", fmt.Errorf("hash password: %w", err))
@@ -638,6 +641,10 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		if err := db.DeleteSessionsForUser(updatedUser.ID); err != nil {
 			logger.Errorf("revoke sessions after sign-in disabled: %v", err)
 		}
+	}
+
+	if emailChanges {
+		go sendEmailChangedNotice(target.Email, updatedUser.Email)
 	}
 
 	if hashed != nil {
@@ -710,6 +717,19 @@ func revokeOtherSessions(c *gin.Context, userID int64) {
 	}
 	if err := db.DeleteOtherSessions(userID, currentSessionID); err != nil {
 		logger.Errorf("revoke other sessions after password change: %v", err)
+	}
+}
+
+// sendEmailChangedNotice tells the account's previous address that its email
+// was changed, so an owner whose account was taken over finds out. It runs in
+// its own goroutine, so failures are only logged.
+func sendEmailChangedNotice(oldEmail, newEmail string) {
+	if err := email.Send(email.Message{
+		To:      oldEmail,
+		Subject: "Your Avenue email address was changed",
+		Text:    "The email address on your Avenue account was changed to " + newEmail + ". If you did not make this change, please contact your administrator immediately.",
+	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
+		logger.Errorf("email(email changed): %v", err)
 	}
 }
 

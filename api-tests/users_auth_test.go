@@ -425,11 +425,43 @@ func TestUpdateProfile(t *testing.T) {
 		}
 	})
 
+	// A stolen session must not be enough to move the account to an address
+	// the thief controls (and then reset its password).
+	t.Run("changing your own email needs your current password", func(t *testing.T) {
+		newEmail := uniqueName("renamed") + "@example.com"
+
+		_, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail)})
+		wantStatus(t, "UpdateProfile email without current password", err, http.StatusBadRequest)
+
+		_, err = client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail), CurrentPassword: ptr("WrongPassw0rd!")})
+		wantStatus(t, "UpdateProfile email with a wrong current password", err, http.StatusUnauthorized)
+
+		profile, err := client.GetProfile(h)
+		if err != nil {
+			t.Fatalf("GetProfile: %v", err)
+		}
+		if profile.Email != email {
+			t.Errorf("email = %q after refused changes, want it unchanged (%q)", profile.Email, email)
+		}
+	})
+
 	t.Run("change email to a free address", func(t *testing.T) {
 		newEmail := uniqueName("renamed") + "@example.com"
-		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail)})
+		updated, err := client.UpdateProfile(h, sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail), CurrentPassword: ptr(uaPassword)})
 		if err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
+		}
+		if updated.Email != newEmail {
+			t.Errorf("email = %q, want %q", updated.Email, newEmail)
+		}
+	})
+
+	t.Run("an admin changes another user's email without their password", func(t *testing.T) {
+		adminH := uaAdmin(t, client)
+		newEmail := uniqueName("admin-renamed") + "@example.com"
+		updated, err := client.UpdateProfileByID(adminH, strconv.FormatInt(login.UserID, 10), sdk.UpdateProfileRequest{ID: login.UserID, Email: ptr(newEmail)})
+		if err != nil {
+			t.Fatalf("admin UpdateProfileByID: %v", err)
 		}
 		if updated.Email != newEmail {
 			t.Errorf("email = %q, want %q", updated.Email, newEmail)

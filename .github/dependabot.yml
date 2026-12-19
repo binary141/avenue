@@ -1,0 +1,53 @@
+version: 2
+
+# One PR per ecosystem per week, instead of one per dependency.
+# Each `groups` entry bundles every update in that ecosystem into a single PR.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - ui
+    groups:
+      ui:
+        patterns:
+          - "*"
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - backend
+    groups:
+      backend:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - pipelines
+    groups:
+      pipelines:
+        patterns:
+          - "*"
+
+  # Base images (node, golang, alpine) in the Dockerfiles at the repo root.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - docker
+    groups:
+      docker:
+        patterns:
+          - "*"

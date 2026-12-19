@@ -240,6 +240,10 @@
           </div>
         </form>
     </AppModal>
+
+    <footer class="mt-auto pt-6 text-sm opacity-60">
+      Avenue {{ appVersion }}
+    </footer>
   </div>
 </template>
 
@@ -252,6 +256,9 @@ import ErrorMessage from './components/ErrorMessage.vue'
 import SuccessMessage from './components/SuccessMessage.vue'
 import type { User } from '@/types/users'
 import api from '@/utils/api'
+
+// Undefined under `npm run dev`, where the Docker build arg isn't set.
+const appVersion = import.meta.env.VITE_APP_VERSION || 'dev'
 
 const usersStore = useUsersStore()
 const emit = defineEmits(['close-menu'])

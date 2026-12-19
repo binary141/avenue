@@ -44,6 +44,9 @@ jobs:
           context: .
           file: ./Dockerfile
           target: final
+          # Shown in the admin page footer. The tag is the version, e.g. v1.2.3.
+          build-args: |
+            VERSION=${{ github.ref_name }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

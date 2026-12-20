@@ -68,6 +68,7 @@ Authenticated, under `/v1`:
 - `/v1/folder/files/:fileName`, `/v1/folder/:folderID/files/:fileName` - Deprecated search routes, kept for older clients: same matching as `/v1/files`, returned as one unpaged array (max 200)
 - `/v1/ping` - Authenticated ping (`/ping` is the public one)
 - `/v1/trash` - Trash list/empty
+- `/v1/storage` - Storage breakdown (by type, by top-level folder, largest files)
 - `/v1/file/:fileID/share`, `/v1/folder/:folderID/share`, `/v1/shares`, `/v1/*/user-shares`, `/v1/shared-with-me` - Sharing
 - `/v1/users`, `/v1/user/...`, `/v1/logout`, `/v1/dashboard` - Users, sessions, dashboard
 

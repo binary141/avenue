@@ -17,6 +17,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 - Move files and folders by dragging them onto a folder, or onto a folder in the breadcrumb trail. Dragging a selected item moves the whole selection. As with "Move to…", you choose what happens when names clash.
 - Download a single file or a set of files as a zip.
 - Each user has a storage quota, set by an admin. Uploads that would take the user over their quota are refused, and the dashboard shows usage against it. A quota of `0` (the default) means no limit.
+- A Storage page breaks down what a drive uses by file type and by top-level folder, and lists its largest files. Files in the trash are shown separately, since they count against the quota until they're purged.
 
 **Trash and recovery**
 - Deleted files and folders go to the trash, where they can be restored.

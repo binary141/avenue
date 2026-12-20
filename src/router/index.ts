@@ -90,6 +90,11 @@ const router = createRouter({
             component: () => import('@/views/SharedWithMePage.vue'),
         },
         {
+            path: '/storage',
+            name: 'storage',
+            component: () => import('@/views/StoragePage.vue'),
+        },
+        {
             path: '/trash',
             name: 'trash',
             component: () => import('@/views/TrashPage.vue'),

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/binary141/avenue/audit"
@@ -57,6 +58,9 @@ func (s *Server) CreateFolder(c *gin.Context) {
 		OwnerID:  ownerIDInt,
 		ParentID: parentID,
 	})
+	if respondNameConflict(c, err) {
+		return
+	}
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "Internal server error", err)
 		return
@@ -189,15 +193,31 @@ func (s *Server) BulkMove(c *gin.Context) {
 		}
 	}
 
-	if err := db.BulkMove(req.FileIDs, req.FolderIDs, req.Parent, userID); err != nil {
+	skipped, err := db.BulkMove(req.FileIDs, req.FolderIDs, req.Parent, userID, req.Conflict)
+	if err != nil {
 		respondMoveError(c, err, "items")
 		return
 	}
 	moveFields := map[string]any{"parent_id": req.Parent}
-	s.recordAudit(c, audit.FileMove, auditBodies("file_id", req.FileIDs, moveFields)...)
-	s.recordAudit(c, audit.FolderMove, auditBodies("folder_id", req.FolderIDs, moveFields)...)
+	s.recordAudit(c, audit.FileMove, auditBodies("file_id", idsNotSkipped(req.FileIDs, skipped), moveFields)...)
+	s.recordAudit(c, audit.FolderMove, auditBodies("folder_id", idsNotSkipped(req.FolderIDs, skipped), moveFields)...)
 
-	respond(c, http.StatusOK, "Items moved", nil)
+	c.JSON(http.StatusOK, sdk.BulkMoveResponse{
+		MessageResponse: sdk.MessageResponse{Message: "Items moved"},
+		Skipped:         nonNil(skipped),
+	})
+}
+
+// idsNotSkipped returns ids without those that skipped lists, for the audit
+// events of what a move actually moved.
+func idsNotSkipped(ids []string, skipped []sdk.ConflictItem) []string {
+	moved := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !slices.ContainsFunc(skipped, func(item sdk.ConflictItem) bool { return item.ID == id }) {
+			moved = append(moved, id)
+		}
+	}
+	return moved
 }
 
 // RestoreFolder restores a trashed folder and everything nested inside it.
@@ -285,6 +305,9 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 	// UpdateFolder repeats the access check and reports sql.ErrNoRows for a
 	// folder that has since been trashed, so no separate fetch is needed.
 	err = db.UpdateFolder(sdk.Folder{UUID: c.Param("folderID"), Name: newName}, userID)
+	if respondNameConflict(c, err) {
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		respond(c, http.StatusNotFound, "folder not found in db", err)
 		return

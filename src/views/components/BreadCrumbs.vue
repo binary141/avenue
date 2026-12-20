@@ -12,7 +12,11 @@
         <button
           v-if="index < breadcrumbs.length - 1"
           class="breadcrumb-button"
+          :class="{ 'breadcrumb-button--drop-target': dropTargetIndex === index }"
           @click="handleClick(breadcrumb)"
+          @dragover="onDragOver(breadcrumb, index, $event)"
+          @dragleave="onDragLeave(index)"
+          @drop="onDrop(breadcrumb, $event)"
         >
           {{ breadcrumb.label }}
         </button>
@@ -36,18 +40,52 @@
 </template>
 
 <script setup lang="ts">
-import type { PropType } from 'vue'
+import { ref, type PropType } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Breadcrumb } from '@/types/folder'
+import { isDriveItemsDrag } from '@/utils/drag'
 
 const router = useRouter()
 
-defineProps({
+const props = defineProps({
   breadcrumbs: {
     type: Array as PropType<Breadcrumb[]>,
     required: true,
   },
+  // Lets drive rows be dragged onto an ancestor crumb to move them there.
+  acceptsDrop: {
+    type: Boolean,
+    default: false,
+  },
 })
+
+const emit = defineEmits<{ 'drop-items': [folderId: string] }>()
+
+const dropTargetIndex = ref<number | null>(null)
+
+// Crumbs with a path (e.g. "Shared with me") aren't folders, so nothing can
+// be moved into them.
+function canDropOn(breadcrumb: Breadcrumb, event: DragEvent): boolean {
+  return props.acceptsDrop && !breadcrumb.path && isDriveItemsDrag(event)
+}
+
+function onDragOver(breadcrumb: Breadcrumb, index: number, event: DragEvent) {
+  if (!canDropOn(breadcrumb, event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTargetIndex.value = index
+}
+
+function onDragLeave(index: number) {
+  if (dropTargetIndex.value === index) dropTargetIndex.value = null
+}
+
+function onDrop(breadcrumb: Breadcrumb, event: DragEvent) {
+  dropTargetIndex.value = null
+  if (!canDropOn(breadcrumb, event)) return
+  event.preventDefault()
+  emit('drop-items', breadcrumb.folder_id)
+}
 
 function handleClick(breadcrumb: Breadcrumb) {
   if (breadcrumb.path) {
@@ -107,6 +145,12 @@ function handleClick(breadcrumb: Breadcrumb) {
   background-color: var(--gray-4);
   color: var(--text);
   text-decoration: underline;
+}
+
+.breadcrumb-button--drop-target {
+  background-color: var(--primary);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--primary-active);
 }
 
 .breadcrumb-button:active {

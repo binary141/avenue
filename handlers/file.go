@@ -129,6 +129,12 @@ func (s *Server) Upload(c *gin.Context) {
 		return
 	}
 
+	var query sdk.UploadFileQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		respond(c, http.StatusBadRequest, "invalid request", err)
+		return
+	}
+
 	envMaxFileSize := shared.GetEnvInt64(shared.ENVMAXFILEBYTESIZE, shared.DEFAULTMAXFILESIZE)
 	var total int64
 
@@ -161,6 +167,7 @@ func (s *Server) Upload(c *gin.Context) {
 
 	var parent string
 	var filename string
+	var requestedName string // filename as uploaded, before CreateFile makes it unique
 	var extension string
 	var fileID string
 	var fileSeen bool
@@ -242,6 +249,19 @@ func (s *Server) Upload(c *gin.Context) {
 				respond(c, http.StatusForbidden, "uploading into a shared folder requires the chunked upload API", nil)
 				return
 			}
+
+			// A clash is reported now, before the body is streamed.
+			if query.Conflict == sdk.ConflictFail {
+				err := db.CheckFileNameFree(parent, userIDInt, filename)
+				if respondNameConflict(c, err) {
+					return
+				}
+				if err != nil {
+					respond(c, http.StatusInternalServerError, "could not check file name", err)
+					return
+				}
+			}
+			requestedName = filename
 
 			createdAt = time.Now().UTC()
 			fileRecord := &sdk.File{
@@ -374,6 +394,17 @@ func (s *Server) Upload(c *gin.Context) {
 		}
 		respond(c, http.StatusInternalServerError, "could not update user quota usage", err)
 		return
+	}
+
+	// The file was created under a unique name so that a failed upload leaves
+	// the file it was meant to replace alone. Now that it has succeeded, it
+	// takes the requested name and the old file goes to the trash.
+	if query.Conflict == sdk.ConflictReplace && filename != requestedName {
+		if err := db.ReplaceFileName(fileID, userIDInt, requestedName); err != nil {
+			respond(c, http.StatusInternalServerError, "could not replace existing file", err)
+			return
+		}
+		filename = requestedName
 	}
 
 	s.recordAudit(c, audit.FileUpload, map[string]any{"file_id": fileID, "parent_id": parent, "size": total})
@@ -515,13 +546,17 @@ func (s *Server) MoveFile(c *gin.Context) {
 		}
 	}
 
-	if err := db.BulkMove([]string{fileID}, nil, req.Parent, userID); err != nil {
+	skipped, err := db.BulkMove([]string{fileID}, nil, req.Parent, userID, req.Conflict)
+	if err != nil {
 		respondMoveError(c, err, "file")
 		return
 	}
 
-	s.recordAudit(c, audit.FileMove, map[string]any{"file_id": fileID, "parent_id": req.Parent})
-	c.Status(http.StatusOK)
+	s.recordAudit(c, audit.FileMove, auditBodies("file_id", idsNotSkipped([]string{fileID}, skipped), map[string]any{"parent_id": req.Parent})...)
+	c.JSON(http.StatusOK, sdk.BulkMoveResponse{
+		MessageResponse: sdk.MessageResponse{Message: "File moved"},
+		Skipped:         nonNil(skipped),
+	})
 }
 
 func (s *Server) UpdateFileName(c *gin.Context) {
@@ -541,27 +576,23 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
-	file, err := db.GetFileByIDForUser(c.Param("fileID"), userID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			respond(c, http.StatusNotFound, "file not found in db", err)
-			return
-		}
+	fileID := c.Param("fileID")
+	extension := strings.ToLower(strings.TrimPrefix(filepath.Ext(newName), "."))
 
-		respond(c, http.StatusInternalServerError, "could not get file", err)
+	err = db.RenameFile(fileID, newName, extension, userID)
+	if respondNameConflict(c, err) {
 		return
 	}
-
-	file.Name = newName
-	file.Extension = strings.ToLower(strings.TrimPrefix(filepath.Ext(newName), "."))
-
-	err = db.UpdateFile(*file, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(c, http.StatusNotFound, "file not found in db", err)
+		return
+	}
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not update file", err)
 		return
 	}
 
-	s.recordAudit(c, audit.FileRename, map[string]any{"file_id": file.UUID, "name": newName})
+	s.recordAudit(c, audit.FileRename, map[string]any{"file_id": fileID, "name": newName})
 	c.Status(http.StatusOK)
 }
 

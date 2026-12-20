@@ -60,7 +60,7 @@ Go module `github.com/binary141/avenue`, rooted at the repository root (one modu
 Defined in `handlers/http.go`. Public (no session): `/ping`, `/login` (takes `clientType`: `web` by default, `mobile`, or `cli`), `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, share links under `/api/share/:token` and `/api/share/folder/:token/...`, and single-use download links at `/api/download/:token`. Sessions are only accepted from the `Authorization: Token <id>` header or the session cookie, never a URL query param.
 
 Authenticated, under `/v1`:
-- `/v1/file`, `/v1/file/:fileID`, `/v1/files/...` (zip, bulk-delete/restore/move/copy) - Files
+- `/v1/file`, `/v1/file/:fileID`, `/v1/files/...` (zip, bulk-delete/restore/move) - Files
 - `/v1/file/:fileID/download-link` - Issue a single-use download link (for clients without a cookie that must download by navigating to a URL)
 - `/v1/upload/...` - Chunked upload sessions
 - `/v1/folder`, `/v1/folder/list/:folderID` - Folders

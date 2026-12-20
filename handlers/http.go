@@ -428,7 +428,6 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.DELETE("/files/bulk-delete", s.BulkDelete)
 	securedRouterV1.PATCH("/files/bulk-restore", s.BulkRestore)
 	securedRouterV1.PATCH("/files/bulk-move", s.BulkMove)
-	securedRouterV1.POST("/files/bulk-copy", s.BulkCopy)
 
 	// -- folder routes -- //
 	securedRouterV1.POST("/folder", s.CreateFolder)

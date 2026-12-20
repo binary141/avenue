@@ -13,8 +13,16 @@ import (
 // UploadFile uploads a file's contents in a single request and returns the
 // created file record. parent is the destination folder's UUID, or "" for the
 // root folder. The parent field is written before the file part, which the
-// server requires when checking where the file is going.
+// server requires when checking where the file is going. A name that is
+// already taken in the folder is made unique (see ConflictKeepBoth).
 func (c *Client) UploadFile(h http.Header, filename string, data io.Reader, parent string) (File, error) {
+	return c.UploadFileWithConflict(h, filename, data, parent, "")
+}
+
+// UploadFileWithConflict is UploadFile with a choice of what to do when the
+// folder already holds a file with the same name: ConflictKeepBoth (the
+// default for ""), ConflictReplace or ConflictFail.
+func (c *Client) UploadFileWithConflict(h http.Header, filename string, data io.Reader, parent string, conflict ConflictStrategy) (File, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 
@@ -35,7 +43,11 @@ func (c *Client) UploadFile(h http.Header, filename string, data io.Reader, pare
 		return File{}, err
 	}
 
-	resp, err := c.rawRequest(h, http.MethodPost, "/v1/file", &buf, mw.FormDataContentType())
+	path := "/v1/file"
+	if conflict != "" {
+		path += "?" + url.Values{"conflict": {string(conflict)}}.Encode()
+	}
+	resp, err := c.rawRequest(h, http.MethodPost, path, &buf, mw.FormDataContentType())
 	if err != nil {
 		return File{}, err
 	}
@@ -78,9 +90,21 @@ func (c *Client) DownloadWithLink(token string) (*http.Response, error) {
 
 // MoveFile moves a file to a new parent folder. parent is the destination
 // folder's UUID, or "" to move the file to the root.
+// A name that is already taken in the destination is made unique (see
+// ConflictKeepBoth).
 func (c *Client) MoveFile(h http.Header, fileID, parent string) error {
-	req := MoveFileRequest{Parent: parent}
-	return c.request(h, http.MethodPatch, fmt.Sprintf("/v1/file/%s/move", fileID), req, nil)
+	_, err := c.MoveFileWithConflict(h, fileID, parent, "")
+	return err
+}
+
+// MoveFileWithConflict is MoveFile with a choice of what to do when the
+// destination already holds a file with the same name. With ConflictSkip the
+// file stays put and is listed in the response's Skipped.
+func (c *Client) MoveFileWithConflict(h http.Header, fileID, parent string, conflict ConflictStrategy) (BulkMoveResponse, error) {
+	req := MoveFileRequest{Parent: parent, Conflict: conflict}
+	var out BulkMoveResponse
+	err := c.request(h, http.MethodPatch, fmt.Sprintf("/v1/file/%s/move", fileID), req, &out)
+	return out, err
 }
 
 // UpdateFileName renames a file.
@@ -131,19 +155,9 @@ func (c *Client) BulkRestore(h http.Header, req BulkRestoreRequest) (V1RestoreRe
 
 // BulkMove moves a batch of files and folders to a new parent folder in a
 // single request.
-func (c *Client) BulkMove(h http.Header, req BulkMoveRequest) (MessageResponse, error) {
-	var out MessageResponse
+func (c *Client) BulkMove(h http.Header, req BulkMoveRequest) (BulkMoveResponse, error) {
+	var out BulkMoveResponse
 	err := c.request(h, http.MethodPatch, "/v1/files/bulk-move", req, &out)
-	return out, err
-}
-
-// BulkCopy copies a batch of files and folders into a destination folder in a
-// single request. Unlike a move, the destination may belong to a different
-// drive than the originals (for example, copying out of a folder shared with
-// you into your own drive).
-func (c *Client) BulkCopy(h http.Header, req BulkCopyRequest) (BulkCopyResponse, error) {
-	var out BulkCopyResponse
-	err := c.request(h, http.MethodPost, "/v1/files/bulk-copy", req, &out)
 	return out, err
 }
 

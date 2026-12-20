@@ -100,7 +100,20 @@ func (s *Server) InitUpload(c *gin.Context) {
 	filename := filepath.Base(req.Name)
 	extension := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 
-	session, err := db.CreateUploadSession(userIDInt, ownerID, filename, extension, req.Parent, req.Size, maxOpenUploadSessions)
+	// A clash is reported now, before the client sends any data. It is checked
+	// again when the upload completes, since the name can be taken in between.
+	if req.Conflict == sdk.ConflictFail {
+		err := db.CheckFileNameFree(req.Parent, ownerID, filename)
+		if respondNameConflict(c, err) {
+			return
+		}
+		if err != nil {
+			respond(c, http.StatusInternalServerError, "could not check file name", err)
+			return
+		}
+	}
+
+	session, err := db.CreateUploadSession(userIDInt, ownerID, filename, extension, req.Parent, req.Size, req.Conflict, maxOpenUploadSessions)
 	switch {
 	case errors.Is(err, db.ErrQuotaExceeded):
 		msg := "max quota reached. Please delete files to be able to upload files"
@@ -398,10 +411,15 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 		CreatedBy: ownerID,
 		Checksum:  checksum,
 	}
-	// One transaction creates the file (de-duplicating its name), applies its
-	// size to the owner's usage and deletes the session, after re-checking
+	// One transaction creates the file (settling its name as the session's
+	// conflict strategy says), applies its size to the owner's usage and deletes the session, after re-checking
 	// the quota: usage may have grown since InitUpload approved this size.
-	err = db.CompleteUploadSession(session.ID, userIDInt, fileRecord)
+	err = db.CompleteUploadSession(session.ID, userIDInt, fileRecord, session.Conflict)
+	// A name conflict leaves the session in place, so the client can cancel it
+	// or try again once the name is free.
+	if respondNameConflict(c, err) {
+		return
+	}
 	if errors.Is(err, db.ErrQuotaExceeded) {
 		// The upload can never succeed now, so drop the blob and session.
 		if rmErr := s.fs.Remove(blobPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {

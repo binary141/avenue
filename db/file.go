@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,7 +50,25 @@ func nextAvailableFileName(q sqlx.Queryer, parentID string, ownerID int64, name,
 		return "", fmt.Errorf("unable to find next available file name: %w", err)
 	}
 
-	return uniqueName(existing, name, extension), nil
+	if _, ok := existing[name]; !ok {
+		return name, nil
+	}
+
+	// name already includes ".extension" (e.g. "file.pdf"), so the " (N)"
+	// suffix needs to land before that, not after.
+	base := name
+	suffix := ""
+	if extension != "" {
+		base = strings.TrimSuffix(name, "."+extension)
+		suffix = "." + extension
+	}
+
+	for n := 1; ; n++ {
+		candidate := fmt.Sprintf("%s (%d)%s", base, n, suffix)
+		if _, ok := existing[candidate]; !ok {
+			return candidate, nil
+		}
+	}
 }
 
 // CreateFile inserts file (de-duplicating its name against its siblings) and
@@ -391,6 +410,43 @@ func CountChildFiles(parentID, userID string) (int, error) {
 func escapeLikePattern(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(s)
+}
+
+// RenameFile renames a file if userID has edit access to it, setting its
+// extension to match. Returns sql.ErrNoRows if the file doesn't exist or userID
+// can't edit it, and a *NameConflictError if its folder already holds another
+// live file with the new name.
+func RenameFile(fileID, newName, extension, userID string) error {
+	tx, err := DB.Beginx()
+	if err != nil {
+		return fmt.Errorf("unable to rename file (fileID '%s', userID '%s'): %w", fileID, userID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var id, ownerID int64
+	var parentID sql.NullInt64
+	if err := tx.QueryRow(
+		`SELECT id, parent_id, created_by FROM files WHERE uuid=$1 AND deleted_at IS NULL AND file_access(id, $2::BIGINT) >= $3`,
+		fileID, userID, AccessEditor,
+	).Scan(&id, &parentID, &ownerID); err != nil {
+		return fmt.Errorf("unable to rename file (fileID '%s', userID '%s'): %w", fileID, userID, err)
+	}
+
+	if err := lockSiblings(tx, parentID, ownerID); err != nil {
+		return err
+	}
+	taken, err := siblingFileNames(tx, parentID, ownerID)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(taken[newName], func(other int64) bool { return other != id }) {
+		return &NameConflictError{Conflicts: []sdk.ConflictItem{{Type: sdk.FolderItemTypeFile, ID: fileID, Name: newName}}}
+	}
+
+	if _, err := tx.Exec(`UPDATE files SET name=$2, extension=$3 WHERE id=$1`, id, newName, extension); err != nil {
+		return fmt.Errorf("unable to rename file (fileID '%s', userID '%s'): %w", fileID, userID, err)
+	}
+	return tx.Commit()
 }
 
 // UpdateFile updates a file's metadata if userID has edit access to it (owns

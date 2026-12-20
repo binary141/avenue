@@ -452,6 +452,42 @@ func (s *Server) SearchFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, sdk.V1SearchFilesResponse{Items: results, Page: page, Limit: limit, Total: total})
 }
 
+// SearchFilesByName serves the deprecated path-based search routes for
+// clients that predate GET /v1/files. It runs the same search (name anywhere,
+// ignoring case, including subfolders; the whole drive when there is no
+// folder) but keeps the old response: one unpaged array of files, capped at
+// sdk.MaxLegacySearchResults and ordered by name.
+func (s *Server) SearchFilesByName(c *gin.Context) {
+	userID, err := requestUserIDInt(c)
+	if err != nil {
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
+		return
+	}
+
+	var path sdk.LegacySearchPathRequest
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid search: %w", err))
+		return
+	}
+
+	if path.FolderID != "" && !requireFolderAccess(c, path.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer) {
+		return
+	}
+
+	req := sdk.SearchFilesRequest{Query: path.FileName, FolderID: path.FolderID}
+	results, _, err := db.SearchFiles(userID, req, listSortColumn(sdk.SortByName), sdk.SortAsc, sdk.MaxLegacySearchResults, 0)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not search files", err)
+		return
+	}
+
+	files := make([]sdk.File, 0, len(results))
+	for _, r := range results {
+		files = append(files, r.File)
+	}
+	c.JSON(http.StatusOK, files)
+}
+
 func (s *Server) MoveFile(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {

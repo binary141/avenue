@@ -82,6 +82,22 @@ func TestNameInPathIsEscaped(t *testing.T) {
 			},
 			want: "/v1/folder/folder-uuid/" + wantEscaped,
 		},
+		{
+			label: "SearchFiles in folder",
+			call: func(c *Client) error {
+				_, err := c.SearchFiles(http.Header{}, "folder-uuid", name)
+				return err
+			},
+			want: "/v1/folder/folder-uuid/files/" + wantEscaped,
+		},
+		{
+			label: "SearchFiles in root",
+			call: func(c *Client) error {
+				_, err := c.SearchFiles(http.Header{}, "", name)
+				return err
+			},
+			want: "/v1/folder/files/" + wantEscaped,
+		},
 	}
 
 	for _, tc := range cases {

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestSearchFilesQuery(t *testing.T) {
+func TestFindFilesQuery(t *testing.T) {
 	t.Parallel()
 
 	zero := int64(0)
@@ -50,8 +50,8 @@ func TestSearchFilesQuery(t *testing.T) {
 			})
 			defer done()
 
-			if _, err := c.SearchFiles(http.Header{}, tt.req); err != nil {
-				t.Fatalf("SearchFiles: %v", err)
+			if _, err := c.FindFiles(http.Header{}, tt.req); err != nil {
+				t.Fatalf("FindFiles: %v", err)
 			}
 			if gotPath != "/v1/files" {
 				t.Errorf("path = %q, want /v1/files", gotPath)

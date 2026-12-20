@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -91,6 +92,18 @@ func (r SearchFilesRequest) query() string {
 	return q.Encode()
 }
 
+// MaxLegacySearchResults caps the results of the deprecated path-based
+// search routes, which return one unpaged list.
+const MaxLegacySearchResults = 200
+
+// LegacySearchPathRequest is the path of the deprecated search routes,
+// /v1/folder/files/:fileName and /v1/folder/:folderID/files/:fileName. An
+// empty FolderID searches the whole drive.
+type LegacySearchPathRequest struct {
+	FolderID string `uri:"folderID" binding:"omitempty,uuid"`
+	FileName string `uri:"fileName" binding:"required,max=255"`
+}
+
 // SearchResult is a file a search found. Parent is its folder's UUID and
 // FolderName that folder's name, both "" for a file in the drive root.
 type SearchResult struct {
@@ -106,10 +119,26 @@ type V1SearchFilesResponse struct {
 	Total int            `json:"total"`
 }
 
-// SearchFiles searches the caller's files (see SearchFilesRequest). Results
+// FindFiles searches the caller's files (see SearchFilesRequest). Results
 // are ordered by name unless req.SortBy says otherwise.
-func (c *Client) SearchFiles(h http.Header, req SearchFilesRequest) (V1SearchFilesResponse, error) {
+func (c *Client) FindFiles(h http.Header, req SearchFilesRequest) (V1SearchFilesResponse, error) {
 	var out V1SearchFilesResponse
 	err := c.request(h, http.MethodGet, "/v1/files?"+req.query(), nil, &out)
+	return out, err
+}
+
+// SearchFiles searches by file name in folderID and everything under it, or
+// in the whole drive when folderID is "". It returns at most
+// MaxLegacySearchResults files, ordered by name.
+//
+// Deprecated: use FindFiles, which pages its results and adds type, size and
+// date filters.
+func (c *Client) SearchFiles(h http.Header, folderID, fileName string) ([]File, error) {
+	var out []File
+	path := fmt.Sprintf("/v1/folder/files/%s", url.PathEscape(fileName))
+	if folderID != "" {
+		path = fmt.Sprintf("/v1/folder/%s/files/%s", folderID, url.PathEscape(fileName))
+	}
+	err := c.request(h, http.MethodGet, path, nil, &out)
 	return out, err
 }

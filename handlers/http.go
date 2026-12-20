@@ -409,6 +409,9 @@ func (s *Server) SetupRoutes() {
 
 	securedRouterV1.GET("/file/list", s.ListFiles)
 	securedRouterV1.GET("/files", s.SearchFiles)
+	// Deprecated: kept for clients that predate GET /v1/files.
+	securedRouterV1.GET("/folder/files/:fileName", s.SearchFilesByName)
+	securedRouterV1.GET("/folder/:folderID/files/:fileName", s.SearchFilesByName)
 
 	// The SPA reaches these by navigating (img src, <a> download links), so it
 	// authenticates with the session cookie. See CreateFileDownloadLink for

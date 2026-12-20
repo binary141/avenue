@@ -71,12 +71,12 @@ func TestSearchFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			resp, err := client.SearchFiles(h, tt.req)
+			resp, err := client.FindFiles(h, tt.req)
 			if err != nil {
-				t.Fatalf("SearchFiles: %v", err)
+				t.Fatalf("FindFiles: %v", err)
 			}
 			if got := resultNames(resp); !slices.Equal(got, tt.want) {
-				t.Errorf("SearchFiles(%+v) = %v, want %v", tt.req, got, tt.want)
+				t.Errorf("FindFiles(%+v) = %v, want %v", tt.req, got, tt.want)
 			}
 			if resp.Total != len(tt.want) {
 				t.Errorf("Total = %d, want %d", resp.Total, len(tt.want))
@@ -86,9 +86,9 @@ func TestSearchFiles(t *testing.T) {
 
 	t.Run("results carry their folder", func(t *testing.T) {
 		t.Parallel()
-		resp, err := client.SearchFiles(h, sdk.SearchFilesRequest{Query: "report"})
+		resp, err := client.FindFiles(h, sdk.SearchFilesRequest{Query: "report"})
 		if err != nil {
-			t.Fatalf("SearchFiles: %v", err)
+			t.Fatalf("FindFiles: %v", err)
 		}
 		for _, r := range resp.Items {
 			wantParent, wantFolder := "", ""
@@ -104,9 +104,9 @@ func TestSearchFiles(t *testing.T) {
 	t.Run("sorting and paging", func(t *testing.T) {
 		t.Parallel()
 		req := sdk.SearchFilesRequest{SortBy: sdk.SortBySize, Sort: sdk.SortDesc, Limit: 3, Page: 1}
-		first, err := client.SearchFiles(h, req)
+		first, err := client.FindFiles(h, req)
 		if err != nil {
-			t.Fatalf("SearchFiles page 1: %v", err)
+			t.Fatalf("FindFiles page 1: %v", err)
 		}
 		names := make([]string, 0, len(first.Items))
 		for _, r := range first.Items {
@@ -120,9 +120,9 @@ func TestSearchFiles(t *testing.T) {
 		}
 
 		req.Page = 10
-		past, err := client.SearchFiles(h, req)
+		past, err := client.FindFiles(h, req)
 		if err != nil {
-			t.Fatalf("SearchFiles past the end: %v", err)
+			t.Fatalf("FindFiles past the end: %v", err)
 		}
 		if len(past.Items) != 0 || past.Total != len(all) {
 			t.Errorf("past the end: %d items, total %d; want 0 items, total %d", len(past.Items), past.Total, len(all))
@@ -137,22 +137,22 @@ func TestSearchFilesAccess(t *testing.T) {
 	f := newShareFixture(t, sdk.UserShareRoleViewer)
 	mustUploadChunked(t, f.client, f.alice, "shared-search.txt", "x", f.folderID)
 
-	resp, err := f.client.SearchFiles(f.bob, sdk.SearchFilesRequest{FolderID: f.folderID, Query: "shared-search"})
+	resp, err := f.client.FindFiles(f.bob, sdk.SearchFilesRequest{FolderID: f.folderID, Query: "shared-search"})
 	if err != nil {
-		t.Fatalf("SearchFiles as a viewer: %v", err)
+		t.Fatalf("FindFiles as a viewer: %v", err)
 	}
 	if got := resultNames(resp); !slices.Equal(got, []string{"shared-search.txt"}) {
 		t.Errorf("viewer's search = %v, want [shared-search.txt]", got)
 	}
 
-	_, err = f.client.SearchFiles(f.carol, sdk.SearchFilesRequest{FolderID: f.folderID})
+	_, err = f.client.FindFiles(f.carol, sdk.SearchFilesRequest{FolderID: f.folderID})
 	wantStatus(t, "searching a folder that isn't shared with you", err, http.StatusNotFound)
 
 	// Without a folder the search covers the caller's own drive, so alice's
 	// file doesn't show up for bob there.
-	resp, err = f.client.SearchFiles(f.bob, sdk.SearchFilesRequest{Query: "shared-search"})
+	resp, err = f.client.FindFiles(f.bob, sdk.SearchFilesRequest{Query: "shared-search"})
 	if err != nil {
-		t.Fatalf("SearchFiles (bob's drive): %v", err)
+		t.Fatalf("FindFiles (bob's drive): %v", err)
 	}
 	if len(resp.Items) != 0 {
 		t.Errorf("bob's drive search found %v, want nothing", resultNames(resp))
@@ -186,14 +186,73 @@ func TestSearchFilesValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := client.SearchFiles(h, tt.req)
+			_, err := client.FindFiles(h, tt.req)
 			wantStatus(t, tt.name, err, http.StatusBadRequest)
 		})
 	}
 
 	t.Run("requires a session", func(t *testing.T) {
 		t.Parallel()
-		_, err := client.SearchFiles(http.Header{}, sdk.SearchFilesRequest{})
+		_, err := client.FindFiles(http.Header{}, sdk.SearchFilesRequest{})
 		wantStatus(t, "search without a session", err, http.StatusUnauthorized)
+	})
+}
+
+// The deprecated path-based routes, through the deprecated SDK method, keep
+// their old response (a plain array of files) but use the new matching.
+func TestSearchFilesLegacyRoutes(t *testing.T) {
+	t.Parallel()
+	client, h := authedClient(t)
+	_, stranger := authedClient(t)
+
+	projects := mustCreateFolder(t, client, h, "Projects", "")
+	deep := mustCreateFolder(t, client, h, "Deep", projects)
+	mustUploadChunked(t, client, h, "Report.pdf", "r", "")
+	mustUploadChunked(t, client, h, "100%.txt", "x", "")
+	mustUploadChunked(t, client, h, "deep report.txt", "d", deep)
+	mustUploadChunked(t, client, h, "other.txt", "o", projects)
+
+	names := func(files []sdk.File) []string {
+		out := make([]string, 0, len(files))
+		for _, f := range files {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+
+	tests := []struct {
+		name   string
+		folder string
+		query  string
+		want   []string
+	}{
+		{name: "root route searches the whole drive, ignoring case", folder: "", query: "REPORT", want: []string{"Report.pdf", "deep report.txt"}},
+		{name: "folder route includes subfolders", folder: projects, query: "report", want: []string{"deep report.txt"}},
+		{name: "special characters are matched literally", folder: "", query: "100%", want: []string{"100%.txt"}},
+		{name: "no match is an empty array", folder: projects, query: "zzz", want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			files, err := client.SearchFiles(h, tt.folder, tt.query)
+			if err != nil {
+				t.Fatalf("SearchFiles: %v", err)
+			}
+			if got := names(files); !slices.Equal(got, tt.want) {
+				t.Errorf("SearchFiles(%q, %q) = %v, want %v (ordered by name)", tt.folder, tt.query, got, tt.want)
+			}
+		})
+	}
+
+	t.Run("someone else's folder is not found", func(t *testing.T) {
+		t.Parallel()
+		_, err := client.SearchFiles(stranger, projects, "report")
+		wantStatus(t, "legacy search in a stranger's folder", err, http.StatusNotFound)
+	})
+
+	t.Run("folder id must be a uuid", func(t *testing.T) {
+		t.Parallel()
+		_, err := client.SearchFiles(h, "not-a-uuid", "report")
+		wantStatus(t, "legacy search with a bad folder id", err, http.StatusBadRequest)
 	})
 }

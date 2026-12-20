@@ -234,7 +234,7 @@ func TestSearchFilesLegacyRoutes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			files, err := client.SearchFiles(h, tt.folder, tt.query)
+			files, err := client.SearchFiles(h, tt.folder, tt.query) //nolint:staticcheck // tests the deprecated method on purpose
 			if err != nil {
 				t.Fatalf("SearchFiles: %v", err)
 			}
@@ -246,13 +246,13 @@ func TestSearchFilesLegacyRoutes(t *testing.T) {
 
 	t.Run("someone else's folder is not found", func(t *testing.T) {
 		t.Parallel()
-		_, err := client.SearchFiles(stranger, projects, "report")
+		_, err := client.SearchFiles(stranger, projects, "report") //nolint:staticcheck // tests the deprecated method on purpose
 		wantStatus(t, "legacy search in a stranger's folder", err, http.StatusNotFound)
 	})
 
 	t.Run("folder id must be a uuid", func(t *testing.T) {
 		t.Parallel()
-		_, err := client.SearchFiles(h, "not-a-uuid", "report")
+		_, err := client.SearchFiles(h, "not-a-uuid", "report") //nolint:staticcheck // tests the deprecated method on purpose
 		wantStatus(t, "legacy search with a bad folder id", err, http.StatusBadRequest)
 	})
 }

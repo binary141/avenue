@@ -102,7 +102,7 @@
     <ErrorMessage :msg=error @clear="error = ''"/>
 
     <div class="breadcrumb-bar w-full">
-      <BreadCrumbs :breadcrumbs=breadcrumbs />
+      <BreadCrumbs :breadcrumbs=breadcrumbs :accepts-drop="isOwner" @drop-items="moveDraggedItems" />
     </div>
 
     <div class="toolbar flex items-center justify-between gap-3 w-full flex-wrap">
@@ -159,8 +159,19 @@
             v-for="(item, index) in filteredItems"
             :key="item.type + '-' + item.uuid"
             class="card flex flex-row items-center gap-3 p-3"
-            :class="[item.type === 'folder' ? 'folder-item' : 'file-item', { 'item--selected': isItemSelected(item), 'item--menu-open': openMenuId === item.type + '-' + item.uuid }]"
+            :class="[item.type === 'folder' ? 'folder-item' : 'file-item', {
+              'item--selected': isItemSelected(item),
+              'item--menu-open': openMenuId === item.type + '-' + item.uuid,
+              'item--dragging': isItemDragged(item),
+              'item--drop-target': dropTargetFolderId === item.uuid && item.type === 'folder',
+            }]"
+            :draggable="isOwner"
             @contextmenu.prevent="openRowMenuAt(item.type + '-' + item.uuid, $event)"
+            @dragstart="onItemDragStart(item, $event)"
+            @dragend="onItemDragEnd"
+            @dragover="onFolderDragOver(item, $event)"
+            @dragleave="onFolderDragLeave(item)"
+            @drop="onFolderDrop(item, $event)"
           >
             <!-- Checkbox -->
             <input
@@ -583,6 +594,7 @@ import FileViewer from '@/components/FileViewer.vue';
 import UserShareModal from '@/components/UserShareModal.vue';
 import { useUsersStore } from '../stores/users';
 import { confirm } from '@/composables/confirm';
+import { DRIVE_ITEMS_DRAG_TYPE, isDriveItemsDrag } from '@/utils/drag';
 
 const route = useRoute();
 const emit = defineEmits(['close-menu']);
@@ -800,6 +812,112 @@ async function confirmMove() {
 
   clearSelection();
   closeMoveModal();
+  refreshCurrentList();
+}
+
+// ----- Drag and drop to move -----
+// Rows can be dragged onto a folder row or an ancestor breadcrumb to move
+// them there. Dragging a selected row drags the whole selection. Moving is
+// limited to owners, matching the "Move to…" menu entry.
+const draggedFileIds = ref<string[]>([]);
+const draggedFolderIds = ref<string[]>([]);
+const dropTargetFolderId = ref<string | null>(null);
+
+function isItemDragged(item: FolderItem): boolean {
+  const ids = item.type === 'folder' ? draggedFolderIds.value : draggedFileIds.value;
+  return ids.includes(item.uuid);
+}
+
+function onItemDragStart(item: FolderItem, event: DragEvent) {
+  if (!isOwner.value || !event.dataTransfer) return;
+
+  if (isItemSelected(item)) {
+    draggedFileIds.value = Array.from(selectedFiles.value);
+    draggedFolderIds.value = Array.from(selectedFolders.value);
+  } else {
+    draggedFileIds.value = item.type === 'file' ? [item.uuid] : [];
+    draggedFolderIds.value = item.type === 'folder' ? [item.uuid] : [];
+  }
+
+  // The ids travel in component state; the payload only marks the drag as
+  // ours (see DRIVE_ITEMS_DRAG_TYPE). Firefox won't start a drag without data.
+  event.dataTransfer.setData(DRIVE_ITEMS_DRAG_TYPE, item.uuid);
+  event.dataTransfer.effectAllowed = 'move';
+
+  const count = draggedFileIds.value.length + draggedFolderIds.value.length;
+  setDragLabel(event.dataTransfer, count === 1 ? item.name : `${count} items`);
+}
+
+// Replaces the browser's ghost image (a snapshot of the whole row) with a
+// small label naming what is being moved.
+function setDragLabel(dataTransfer: DataTransfer, label: string) {
+  const ghost = document.createElement('div');
+  ghost.textContent = label;
+  // Inline styles because the element lives outside this component, where
+  // scoped CSS doesn't reach. It sits off-screen: it only has to render.
+  ghost.style.cssText = [
+    'position: fixed', 'top: -1000px', 'left: -1000px',
+    'padding: 6px 12px', 'border-radius: 6px', 'font-size: 0.85rem',
+    'background: var(--primary)', 'color: var(--text)', 'white-space: nowrap',
+  ].join(';');
+  document.body.appendChild(ghost);
+  dataTransfer.setDragImage(ghost, 12, 12);
+  // The browser snapshots the element synchronously, so it can go right away.
+  setTimeout(() => ghost.remove(), 0);
+}
+
+function onItemDragEnd() {
+  draggedFileIds.value = [];
+  draggedFolderIds.value = [];
+  dropTargetFolderId.value = null;
+}
+
+// A folder can't be moved into itself, so a dragged folder isn't a target.
+function canDropOnFolder(item: FolderItem, event: DragEvent): boolean {
+  return isOwner.value
+    && item.type === 'folder'
+    && isDriveItemsDrag(event)
+    && !draggedFolderIds.value.includes(item.uuid);
+}
+
+function onFolderDragOver(item: FolderItem, event: DragEvent) {
+  if (!canDropOnFolder(item, event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  dropTargetFolderId.value = item.uuid;
+}
+
+function onFolderDragLeave(item: FolderItem) {
+  if (dropTargetFolderId.value === item.uuid) dropTargetFolderId.value = null;
+}
+
+function onFolderDrop(item: FolderItem, event: DragEvent) {
+  if (!canDropOnFolder(item, event)) return;
+  event.preventDefault();
+  moveDraggedItems(item.uuid);
+}
+
+async function moveDraggedItems(parent: string) {
+  const fileIds = draggedFileIds.value;
+  const folderIds = draggedFolderIds.value;
+  onItemDragEnd();
+  if (fileIds.length === 0 && folderIds.length === 0) return;
+  if (parent === currentFolderId.value) return;
+
+  moving.value = true;
+  const response = await api({
+    url: 'v1/files/bulk-move',
+    method: 'PATCH',
+    json: { fileIds, folderIds, parent },
+  });
+  moving.value = false;
+
+  if (!response.ok) {
+    error.value = response.body?.error || 'Failed to move items';
+    return;
+  }
+
+  clearSelection();
   refreshCurrentList();
 }
 
@@ -1633,6 +1751,15 @@ onUnmounted(() => {
 .file-item:hover,
 .item--menu-open {
   background-color: var(--gray-3);
+}
+
+.item--dragging {
+  opacity: 0.5;
+}
+
+.item--drop-target {
+  background-color: var(--primary);
+  box-shadow: inset 0 0 0 2px var(--primary-active);
 }
 
 .item--selected {

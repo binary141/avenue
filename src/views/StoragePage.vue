@@ -144,29 +144,13 @@ import FileUsageBar from '@/components/FileUsageBar.vue'
 import ErrorMessage from './components/ErrorMessage.vue'
 import SpinnerView from './components/SpinnerView.vue'
 import type { StorageSummary } from '@/types/storage'
+import { FILE_CATEGORIES, OTHER_FILE_CATEGORY, categoryKeyForExtension } from '@/utils/fileTypes'
 
 const router = useRouter()
 const loading = ref(true)
 const error = ref('')
 const storage = ref<StorageSummary | null>(null)
 const hoveredCategory = ref<string | null>(null)
-
-// Categories in a fixed order, each with a fixed slot of the categorical
-// palette (validated on the card surface, --gray-2), so a category keeps its
-// color whichever others are present. "Other" is a neutral gray, not a hue.
-const CATEGORIES = [
-  { key: 'image', label: 'Images', color: '#338ced', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'heic', 'heif', 'tif', 'tiff', 'raw', 'ico'] },
-  { key: 'video', label: 'Video', color: '#e76624', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'm4v', 'wmv', 'flv'] },
-  { key: 'audio', label: 'Audio', color: '#00a888', extensions: ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'opus', 'wma'] },
-  { key: 'document', label: 'Documents', color: '#d28e05', extensions: ['pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'odt', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'odp', 'epub'] },
-  { key: 'archive', label: 'Archives', color: '#e24d8b', extensions: ['zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'bz2', 'xz', 'zst', 'iso'] },
-  { key: 'code', label: 'Code', color: '#0aac23', extensions: ['js', 'ts', 'py', 'go', 'java', 'c', 'cpp', 'h', 'rs', 'rb', 'php', 'json', 'html', 'css', 'vue', 'sh', 'sql', 'yaml', 'yml', 'xml'] },
-] as const
-const OTHER = { key: 'other', label: 'Other', color: '#7d7f8c' }
-
-const categoryByExtension = new Map<string, string>(
-  CATEGORIES.flatMap(c => c.extensions.map(ext => [ext, c.key] as [string, string])),
-)
 
 interface CategoryUsage {
   key: string
@@ -187,23 +171,23 @@ const visibleCategories = computed<CategoryUsage[]>(() => {
   if (!s) return []
 
   const usage = new Map<string, CategoryUsage>()
-  for (const c of [...CATEGORIES, OTHER]) {
+  for (const c of [...FILE_CATEGORIES, OTHER_FILE_CATEGORY]) {
     usage.set(c.key, { key: c.key, label: c.label, color: c.color, fileCount: 0, bytes: 0, extensions: [] })
   }
 
   let listedFiles = 0
   let listedBytes = 0
   for (const t of s.byType) {
-    const cat = usage.get(categoryByExtension.get(t.extension) ?? OTHER.key)
+    const cat = usage.get(categoryKeyForExtension(t.extension))
     if (!cat) continue
     cat.fileCount += t.fileCount
     cat.bytes += t.bytes
-    if (cat.key !== OTHER.key) cat.extensions.push(t.extension)
+    if (cat.key !== OTHER_FILE_CATEGORY.key) cat.extensions.push(t.extension)
     listedFiles += t.fileCount
     listedBytes += t.bytes
   }
 
-  const other = usage.get(OTHER.key)
+  const other = usage.get(OTHER_FILE_CATEGORY.key)
   if (other) {
     other.fileCount += s.active.fileCount - listedFiles
     other.bytes += s.active.bytes - listedBytes

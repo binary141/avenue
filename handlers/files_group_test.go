@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,7 +23,7 @@ func decodeFilesMessage(t *testing.T, w *httptest.ResponseRecorder) sdk.MessageR
 	return msg
 }
 
-func TestCheckAccess(t *testing.T) {
+func TestAccessLevelError(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -36,27 +38,40 @@ func TestCheckAccess(t *testing.T) {
 		{name: "no access is not found even when no access is required", level: db.AccessNone, minAccess: db.AccessNone, wantStatus: http.StatusNotFound, wantMsg: "folder not found"},
 		{name: "viewer cannot edit", level: db.AccessViewer, minAccess: db.AccessEditor, wantStatus: http.StatusForbidden, wantMsg: "you don't have permission to do that to this folder"},
 		{name: "editor cannot own", level: db.AccessEditor, minAccess: db.AccessOwner, wantStatus: http.StatusForbidden, wantMsg: "you don't have permission to do that to this folder"},
-		{name: "exact level is allowed", level: db.AccessEditor, minAccess: db.AccessEditor, wantOK: true, wantStatus: http.StatusOK},
-		{name: "higher level is allowed", level: db.AccessOwner, minAccess: db.AccessViewer, wantOK: true, wantStatus: http.StatusOK},
+		{name: "exact level is allowed", level: db.AccessEditor, minAccess: db.AccessEditor, wantOK: true},
+		{name: "higher level is allowed", level: db.AccessOwner, minAccess: db.AccessViewer, wantOK: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c, w := newTestContext(http.MethodGet, "/", "", "1", nil)
-			if got := checkAccess(c, tt.level, tt.minAccess, "folder"); got != tt.wantOK {
-				t.Fatalf("checkAccess() = %v, want %v", got, tt.wantOK)
+			err := accessLevelError(tt.level, tt.minAccess, "folder")
+			if (err == nil) != tt.wantOK {
+				t.Fatalf("accessLevelError() = %v, want ok %v", err, tt.wantOK)
 			}
-			if w.Code != tt.wantStatus {
-				t.Errorf("status = %d, want %d", w.Code, tt.wantStatus)
+			if tt.wantOK {
+				return
 			}
-			if tt.wantMsg != "" {
-				if got := decodeFilesMessage(t, w).Message; got != tt.wantMsg {
-					t.Errorf("message = %q, want %q", got, tt.wantMsg)
-				}
+			status, msg := accessStatus(err)
+			if status != tt.wantStatus || msg != tt.wantMsg {
+				t.Errorf("accessStatus() = (%d, %q), want (%d, %q)", status, msg, tt.wantStatus, tt.wantMsg)
 			}
 		})
+	}
+}
+
+func TestAccessStatusCheckFailure(t *testing.T) {
+	t.Parallel()
+
+	err := fmt.Errorf("unable to check access: %w", errors.New("connection refused"))
+	if status, _ := accessStatus(err); status != http.StatusInternalServerError {
+		t.Errorf("accessStatus(%v) status = %d, want %d", err, status, http.StatusInternalServerError)
+	}
+
+	wrapped := fmt.Errorf("upload: %w", &accessError{kind: "folder", visible: true})
+	if status, _ := accessStatus(wrapped); status != http.StatusForbidden {
+		t.Errorf("accessStatus(%v) status = %d, want %d", wrapped, status, http.StatusForbidden)
 	}
 }
 
@@ -67,24 +82,26 @@ func TestResolveUploadOwnerOwnRoot(t *testing.T) {
 		name       string
 		userID     string
 		wantOwner  int64
-		wantOK     bool
+		wantErr    bool
 		wantStatus int
 	}{
-		{name: "numeric user owns their root", userID: "42", wantOwner: 42, wantOK: true, wantStatus: http.StatusOK},
-		{name: "non-numeric user id is a server error", userID: "abc", wantStatus: http.StatusInternalServerError},
+		{name: "numeric user owns their root", userID: "42", wantOwner: 42},
+		{name: "non-numeric user id is a server error", userID: "abc", wantErr: true, wantStatus: http.StatusInternalServerError},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c, w := newTestContext(http.MethodPost, "/", "", tt.userID, nil)
-			owner, ok := resolveUploadOwner(c, tt.userID, "")
-			if ok != tt.wantOK || owner != tt.wantOwner {
-				t.Errorf("resolveUploadOwner() = (%d, %v), want (%d, %v)", owner, ok, tt.wantOwner, tt.wantOK)
+			owner, err := resolveUploadOwner(tt.userID, "")
+			if (err != nil) != tt.wantErr || owner != tt.wantOwner {
+				t.Fatalf("resolveUploadOwner() = (%d, %v), want (%d, error %v)", owner, err, tt.wantOwner, tt.wantErr)
 			}
-			if w.Code != tt.wantStatus {
-				t.Errorf("status = %d, want %d", w.Code, tt.wantStatus)
+			if !tt.wantErr {
+				return
+			}
+			if status, _ := accessStatus(err); status != tt.wantStatus {
+				t.Errorf("accessStatus() status = %d, want %d", status, tt.wantStatus)
 			}
 		})
 	}

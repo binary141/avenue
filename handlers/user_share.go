@@ -34,7 +34,9 @@ func (s *Server) createUserShare(c *gin.Context, resourceType, resourceID string
 		return
 	}
 
-	if !requireResourceAccess(c, resourceType, resourceID, userID, db.AccessOwner) {
+	if err := checkResourceAccess(resourceType, resourceID, userID, db.AccessOwner); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -112,7 +114,9 @@ func (s *Server) listUserShares(c *gin.Context, resourceType, resourceID string)
 		return
 	}
 
-	if !requireResourceAccess(c, resourceType, resourceID, userID, db.AccessOwner) {
+	if err := checkResourceAccess(resourceType, resourceID, userID, db.AccessOwner); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -130,11 +134,12 @@ func (s *Server) listUserShares(c *gin.Context, resourceType, resourceID string)
 	c.JSON(http.StatusOK, shares)
 }
 
-func requireResourceAccess(c *gin.Context, resourceType, resourceID, userID string, minAccess int) bool {
+// checkResourceAccess is checkFolderAccess or checkFileAccess, by resourceType.
+func checkResourceAccess(resourceType, resourceID, userID string, minAccess int) error {
 	if resourceType == sdk.FolderItemTypeFolder {
-		return requireFolderAccess(c, resourceID, userID, minAccess)
+		return checkFolderAccess(resourceID, userID, minAccess)
 	}
-	return requireFileAccess(c, resourceID, userID, minAccess)
+	return checkFileAccess(resourceID, userID, minAccess)
 }
 
 // UpdateUserShare changes a grant's role. Only the shared item's owner may.

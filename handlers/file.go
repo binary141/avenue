@@ -241,8 +241,10 @@ func (s *Server) Upload(c *gin.Context) {
 			// caller belong to the folder's owner and count against their quota,
 			// which this endpoint can't know before it starts streaming — those
 			// go through the chunked upload API instead.
-			owner, ok := resolveUploadOwner(c, userID, parent)
-			if !ok {
+			owner, err := resolveUploadOwner(userID, parent)
+			if err != nil {
+				status, msg := accessStatus(err)
+				respond(c, status, msg, err)
 				return
 			}
 			if owner != userIDInt {
@@ -460,8 +462,12 @@ func (s *Server) SearchFiles(c *gin.Context) {
 		return
 	}
 
-	if req.FolderID != "" && !requireFolderAccess(c, req.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer) {
-		return
+	if req.FolderID != "" {
+		if err := checkFolderAccess(req.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
+			return
+		}
 	}
 
 	page := max(req.Page, shared.DEFAULTPAGE)
@@ -501,8 +507,12 @@ func (s *Server) SearchFilesByName(c *gin.Context) {
 		return
 	}
 
-	if path.FolderID != "" && !requireFolderAccess(c, path.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer) {
-		return
+	if path.FolderID != "" {
+		if err := checkFolderAccess(path.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
+			return
+		}
 	}
 
 	req := sdk.SearchFilesRequest{Query: path.FileName, FolderID: path.FolderID}
@@ -533,7 +543,9 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	fileID := c.Param("fileID")
-	if !requireFileAccess(c, fileID, userID, db.AccessEditor) {
+	if err := checkFileAccess(fileID, userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, fileID, userID, "file") {
@@ -541,7 +553,9 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if !requireFolderAccess(c, req.Parent, userID, db.AccessEditor) {
+		if err := checkFolderAccess(req.Parent, userID, db.AccessEditor); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
 			return
 		}
 	}
@@ -572,7 +586,9 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
-	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
+	if err := checkFileAccess(c.Param("fileID"), userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -935,7 +951,9 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
+	if err := checkFileAccess(c.Param("fileID"), userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, c.Param("fileID"), userID, "file") {

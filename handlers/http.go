@@ -408,8 +408,7 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.GET("/shared-with-me", s.ListSharedWithMe)
 
 	securedRouterV1.GET("/file/list", s.ListFiles)
-	securedRouterV1.GET("/folder/files/:fileName", s.SearchFiles) // search root folder
-	securedRouterV1.GET("/folder/:folderID/files/:fileName", s.SearchFiles)
+	securedRouterV1.GET("/files", s.SearchFiles)
 
 	// The SPA reaches these by navigating (img src, <a> download links), so it
 	// authenticates with the session cookie. See CreateFileDownloadLink for

@@ -64,7 +64,7 @@ Authenticated, under `/v1`:
 - `/v1/file/:fileID/download-link` - Issue a single-use download link (for clients without a cookie that must download by navigating to a URL)
 - `/v1/upload/...` - Chunked upload sessions
 - `/v1/folder`, `/v1/folder/list/:folderID` - Folders
-- `/v1/folder/files/:fileName`, `/v1/folder/:folderID/files/:fileName` - File search (root, or within a folder)
+- `GET /v1/files` - File search: name, extension, size and date filters across the drive or under a folder (`sdk.SearchFilesRequest` query params)
 - `/v1/ping` - Authenticated ping (`/ping` is the public one)
 - `/v1/trash` - Trash list/empty
 - `/v1/file/:fileID/share`, `/v1/folder/:folderID/share`, `/v1/shares`, `/v1/*/user-shares`, `/v1/shared-with-me` - Sharing

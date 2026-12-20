@@ -116,7 +116,7 @@
       </label>
 
       <p
-        v-if="!loading && !searching && !searchQuery.trim() && totalItemsCount > 0"
+        v-if="!loading && !isSearchActive && totalItemsCount > 0"
         class="item-count-label text-sm"
         style="color: var(--text-secondary);"
       >
@@ -128,20 +128,57 @@
           <input
             v-model="searchQuery"
             type="text"
-            placeholder="Search this folder…"
+            :placeholder="searchScope === 'drive' ? 'Search your drive…' : 'Search this folder…'"
             class="search-input"
           />
           <button
-            v-if="searchQuery"
+            v-if="isSearchActive"
             type="button"
             class="search-clear-button"
             title="Clear search"
-            @click="searchQuery = ''"
+            @click="clearSearch"
           >
             ✕
           </button>
         </div>
+        <AppButton
+          size="sm"
+          :variant="showSearchFilters || hasSearchFilters ? 'primary' : 'secondary'"
+          @click="showSearchFilters = !showSearchFilters"
+        >
+          Filters{{ activeFilterCount ? ` (${activeFilterCount})` : '' }}
+        </AppButton>
       </div>
+    </div>
+
+    <!-- Search filters -->
+    <div v-if="showSearchFilters" class="search-filters flex flex-wrap items-center gap-3 w-full">
+      <label v-if="isOwner" class="search-filter">
+        <span>Where</span>
+        <select v-model="searchScope">
+          <option value="drive">All of my drive</option>
+          <option value="folder">This folder and subfolders</option>
+        </select>
+      </label>
+      <label class="search-filter">
+        <span>Type</span>
+        <select v-model="searchCategory">
+          <option value="">Any type</option>
+          <option v-for="cat in FILE_CATEGORIES" :key="cat.key" :value="cat.key">{{ cat.label }}</option>
+        </select>
+      </label>
+      <label class="search-filter">
+        <span>Size</span>
+        <select v-model="searchSize">
+          <option v-for="(opt, key) in SIZE_FILTERS" :key="key" :value="key">{{ opt.label }}</option>
+        </select>
+      </label>
+      <label class="search-filter">
+        <span>Uploaded</span>
+        <select v-model="searchDate">
+          <option v-for="(opt, key) in DATE_FILTERS" :key="key" :value="key">{{ opt.label }}</option>
+        </select>
+      </label>
     </div>
 
     <div v-if="!loading" class="folder-contents flex flex-col gap-4">
@@ -226,6 +263,15 @@
               <span class="file-name cursor-pointer flex-1 min-w-0" :title="item.name" @click.stop="openFileViewer(item)">
                 {{ item.name }}
                 <span v-if="sharedFileCounts[item.uuid]" class="shared-badge" title="Shared">🔗 {{ sharedFileCounts[item.uuid] }}</span>
+                <button
+                  v-if="item.folder_name !== undefined && item.parent !== currentFolderId"
+                  type="button"
+                  class="result-location"
+                  :title="`Open ${item.folder_name || 'Drive'}`"
+                  @click.stop="changeFolder(item.parent || '')"
+                >
+                  in {{ item.folder_name || 'Drive' }}
+                </button>
               </span>
               <span class="file-size">{{ formatFileSize(item.file_size) }}</span>
               <span class="file-modified">{{ formatModifiedDate(item.created_at) }}</span>
@@ -253,7 +299,7 @@
       </div>
 
       <!-- Empty State -->
-      <div v-if="!loading && items.length === 0" class="empty-state">
+      <div v-if="!loading && !isSearchActive && items.length === 0" class="empty-state">
         <span class="empty-state-icon">🗂️</span>
         <p class="empty-state-title">This folder is empty</p>
         <p v-if="canEdit" class="empty-state-hint">Drag files in above, or click the upload area to get started.</p>
@@ -265,13 +311,26 @@
       </div>
 
       <!-- No Search Results -->
-      <div v-else-if="!loading && items.length > 0 && filteredItems.length === 0" class="empty-state">
+      <div v-else-if="!loading && isSearchActive && filteredItems.length === 0" class="empty-state">
         <span class="empty-state-icon">🔍</span>
-        <p class="empty-state-title">No matches for "{{ searchQuery }}"</p>
+        <p class="empty-state-title">{{ searchQuery.trim() ? `No matches for "${searchQuery.trim()}"` : 'No files match these filters' }}</p>
+      </div>
+
+      <!-- Search pagination -->
+      <div v-if="isSearchActive && !searching && searchTotal > 0" class="flex flex-col items-center gap-2">
+        <p class="item-count-label text-sm" style="color: var(--text-secondary);">
+          {{ searchTotal }} {{ searchTotal === 1 ? 'file' : 'files' }} found
+        </p>
+        <PaginationControls
+          :page="searchPage"
+          :limit="limit"
+          :total="searchTotal"
+          @update:page="changeSearchPage"
+        />
       </div>
 
       <!-- Pagination -->
-      <div v-if="!searching && !searchQuery.trim() && totalItemsCount > 0" class="flex flex-col items-center gap-2">
+      <div v-if="!isSearchActive && totalItemsCount > 0" class="flex flex-col items-center gap-2">
         <p class="item-count-label text-sm" style="color: var(--text-secondary);">
           Showing {{ currentPageCount }} of {{ totalItemsCount }} items
         </p>
@@ -573,7 +632,7 @@ import BreadCrumbs from './components/BreadCrumbs.vue'
 import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/utils/api';
-import type { Breadcrumb, FolderAccess, FolderItem, FolderContents } from '@/types/folder';
+import type { Breadcrumb, FolderAccess, FolderItem, FolderContents, SearchResponse } from '@/types/folder';
 import SpinnerView from './components/SpinnerView.vue';
 import ErrorMessage from './components/ErrorMessage.vue';
 import PaginationControls from './components/PaginationControls.vue';
@@ -583,6 +642,7 @@ import FileViewer from '@/components/FileViewer.vue';
 import UserShareModal from '@/components/UserShareModal.vue';
 import { useUsersStore } from '../stores/users';
 import { confirm } from '@/composables/confirm';
+import { FILE_CATEGORIES } from '@/utils/fileTypes';
 
 const route = useRoute();
 const emit = defineEmits(['close-menu']);
@@ -643,7 +703,7 @@ watch(
     if (!previewId) {
       viewingFile.value = null;
     } else if (previewId !== viewingFile.value?.uuid) {
-      viewingFile.value = items.value.find(i => i.type === 'file' && i.uuid === previewId) ?? null;
+      viewingFile.value = filteredItems.value.find(i => i.type === 'file' && i.uuid === previewId) ?? null;
     }
   }
 );
@@ -865,35 +925,122 @@ function formatModifiedDate(dateStr: string) {
   return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-// Folder search stays client-side (folders aren't covered by the search API).
-// File search hits the backend, which does a `name LIKE 'query%'` prefix match.
-const fileSearchResults = ref<FolderItem[] | null>(null)
-const searching = ref(false)
-let searchDebounceHandle: ReturnType<typeof setTimeout> | null = null
-
-async function runFileSearch(query: string, folderId: string) {
-  searching.value = true
-  const url = folderId
-    ? `v1/folder/${folderId}/files/${encodeURIComponent(query)}`
-    : `v1/folder/files/${encodeURIComponent(query)}`
-
-  const response = await api({ url, method: 'GET' })
-  searching.value = false
-  fileSearchResults.value = response.ok && Array.isArray(response.body)
-    ? response.body.map((f: Record<string, unknown>) => ({ ...f, type: 'file' as const }) as FolderItem)
-    : []
+// File search goes to the server (GET /v1/files), which matches the name
+// anywhere, ignoring case, across the whole drive or under the current folder,
+// and applies the type, size and date filters. Folders aren't covered by the
+// search API, so a plain name search also matches the current folder's
+// subfolders client-side.
+type SearchScope = 'drive' | 'folder'
+const MIB = 1024 * 1024
+const DAY_MS = 24 * 60 * 60 * 1000
+const SIZE_FILTERS: Record<string, { label: string; minSize?: number; maxSize?: number }> = {
+  any: { label: 'Any size' },
+  small: { label: 'Under 1 MB', maxSize: MIB - 1 },
+  medium: { label: '1 MB – 100 MB', minSize: MIB, maxSize: 100 * MIB },
+  large: { label: 'Over 100 MB', minSize: 100 * MIB + 1 },
+}
+const DATE_FILTERS: Record<string, { label: string; days?: number }> = {
+  any: { label: 'Any time' },
+  week: { label: 'Past 7 days', days: 7 },
+  month: { label: 'Past 30 days', days: 30 },
+  year: { label: 'Past year', days: 365 },
 }
 
-watch([searchQuery, currentFolderId], ([query, folderId]) => {
-  if (searchDebounceHandle) clearTimeout(searchDebounceHandle)
+const searchScope = ref<SearchScope>('drive')
+const searchCategory = ref('')
+const searchSize = ref('any')
+const searchDate = ref('any')
+const showSearchFilters = ref(false)
+const fileSearchResults = ref<FolderItem[] | null>(null)
+const searching = ref(false)
+const searchPage = ref(1)
+const searchTotal = ref(0)
+let searchDebounceHandle: ReturnType<typeof setTimeout> | null = null
+// Responses can arrive out of order while typing; only the latest counts.
+let searchSeq = 0
 
-  const trimmed = query.trim()
-  if (!trimmed) {
-    fileSearchResults.value = null
+const activeFilterCount = computed(() =>
+  [searchCategory.value !== '', searchSize.value !== 'any', searchDate.value !== 'any'].filter(Boolean).length,
+)
+const hasSearchFilters = computed(() => activeFilterCount.value > 0)
+const isSearchActive = computed(() => searchQuery.value.trim() !== '' || hasSearchFilters.value)
+
+// Inside a folder shared with the caller, "my drive" would search their own
+// files instead, so the search stays in the folder.
+watch(isOwner, (owner) => {
+  if (!owner) searchScope.value = 'folder'
+})
+
+function clearSearch() {
+  searchQuery.value = ''
+  searchCategory.value = ''
+  searchSize.value = 'any'
+  searchDate.value = 'any'
+}
+
+function searchParams(query: string, folderId: string): URLSearchParams {
+  const params = new URLSearchParams({
+    page: String(searchPage.value),
+    limit: String(limit.value),
+    sort: sortDir.value,
+    sortBy: sortKey.value,
+  })
+  if (query) params.set('q', query)
+  if (searchScope.value === 'folder' && folderId) params.set('folderId', folderId)
+
+  const category = FILE_CATEGORIES.find(c => c.key === searchCategory.value)
+  for (const ext of category?.extensions ?? []) params.append('ext', ext)
+
+  const size = SIZE_FILTERS[searchSize.value]
+  if (size?.minSize !== undefined) params.set('minSize', String(size.minSize))
+  if (size?.maxSize !== undefined) params.set('maxSize', String(size.maxSize))
+
+  const days = DATE_FILTERS[searchDate.value]?.days
+  if (days !== undefined) params.set('createdAfter', new Date(Date.now() - days * DAY_MS).toISOString())
+  return params
+}
+
+async function runFileSearch() {
+  const seq = ++searchSeq
+  searching.value = true
+  const response = await api({
+    url: `v1/files?${searchParams(searchQuery.value.trim(), currentFolderId.value).toString()}`,
+    method: 'GET',
+  })
+  if (seq !== searchSeq) return
+
+  searching.value = false
+  if (!response.ok) {
+    error.value = response.body?.error || 'Search failed'
+    fileSearchResults.value = []
+    searchTotal.value = 0
     return
   }
+  const body = response.body as SearchResponse
+  fileSearchResults.value = (body.items ?? []).map(f => ({ ...f, type: 'file' as const }))
+  searchTotal.value = body.total ?? 0
+}
 
-  searchDebounceHandle = setTimeout(() => runFileSearch(trimmed, folderId), 250)
+function scheduleFileSearch() {
+  if (searchDebounceHandle) clearTimeout(searchDebounceHandle)
+  if (!isSearchActive.value) {
+    searchSeq++
+    searching.value = false
+    fileSearchResults.value = null
+    searchTotal.value = 0
+    return
+  }
+  searchDebounceHandle = setTimeout(runFileSearch, 250)
+}
+
+function changeSearchPage(newPage: number) {
+  searchPage.value = newPage
+  runFileSearch()
+}
+
+watch([searchQuery, currentFolderId, searchScope, searchCategory, searchSize, searchDate], () => {
+  searchPage.value = 1
+  scheduleFileSearch()
 })
 
 function compareItems(a: FolderItem, b: FolderItem): number {
@@ -908,17 +1055,17 @@ function compareItems(a: FolderItem, b: FolderItem): number {
   return cmp * (sortDir.value === 'asc' ? 1 : -1)
 }
 
-// Non-search listings come pre-sorted and paginated from the server as a
-// single combined list (loadFolderContents sends sort/sortBy). The search
-// endpoint only covers files and doesn't support sorting, so search results
-// combine client-filtered folders with the server's file matches and get
-// sorted client-side.
+// Listings and file search results both come sorted and paginated from the
+// server (each request sends sort/sortBy). A plain name search adds the
+// current folder's matching subfolders, so the combined list is re-sorted
+// with the same key to put them first.
 const filteredItems = computed(() => {
-  const isSearching = searchQuery.value.trim().length > 0
-  if (!isSearching) return items.value
+  if (!isSearchActive.value) return items.value
 
   const q = searchQuery.value.trim().toLowerCase()
-  const matchedFolders = items.value.filter(i => i.type === 'folder' && i.name.toLowerCase().includes(q))
+  const matchedFolders = hasSearchFilters.value
+    ? []
+    : items.value.filter(i => i.type === 'folder' && i.name.toLowerCase().includes(q))
   const searchFiles = fileSearchResults.value ?? []
   return [...matchedFolders, ...searchFiles].sort(compareItems)
 })
@@ -926,6 +1073,10 @@ const filteredItems = computed(() => {
 watch([sortKey, sortDir], () => {
   page.value = 1
   loadFolderContents(currentFolderId.value)
+  if (isSearchActive.value) {
+    searchPage.value = 1
+    runFileSearch()
+  }
 })
 
 // ----- Row "more" menu -----
@@ -1843,6 +1994,41 @@ onUnmounted(() => {
   font-size: 0.7rem;
   color: var(--text-tertiary);
   cursor: pointer;
+}
+
+.search-filters {
+  padding: var(--space-3);
+  border-radius: 8px;
+  background-color: var(--gray-2);
+}
+
+.search-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.search-filter select {
+  background-color: var(--gray-4);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+}
+
+.result-location {
+  margin-left: 8px;
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.result-location:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }
 
 .search-clear-button:hover {

@@ -406,25 +406,50 @@ func (s *Server) ListFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, files)
 }
 
+// SearchFiles finds files by name, type, size and date, across the caller's
+// drive or under one folder they can see (see sdk.SearchFilesRequest).
 func (s *Server) SearchFiles(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
 		return
 	}
 
-	fileName := c.Param("fileName")
-	if fileName == "" {
-		respond(c, http.StatusBadRequest, "search query can't be empty", nil)
+	var req sdk.SearchFilesRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid search: %w", err))
+		return
+	}
+	if req.MaxSize != nil && *req.MaxSize < req.MinSize {
+		respond(c, http.StatusBadRequest, "", errors.New("maxSize must not be less than minSize"))
+		return
+	}
+	if !req.CreatedAfter.IsZero() && !req.CreatedBefore.IsZero() && !req.CreatedBefore.After(req.CreatedAfter) {
+		respond(c, http.StatusBadRequest, "", errors.New("createdBefore must be after createdAfter"))
 		return
 	}
 
-	files, err := db.SearchChildFiles(c.Param("folderID"), userID, fileName)
+	if req.FolderID != "" && !requireFolderAccess(c, req.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer) {
+		return
+	}
+
+	page := max(req.Page, shared.DEFAULTPAGE)
+	limit := req.Limit
+	if limit == 0 {
+		limit = shared.DEFAULTPAGELIMIT
+	}
+	sortDir := sdk.SortAsc
+	if req.Sort == sdk.SortDesc {
+		sortDir = sdk.SortDesc
+	}
+
+	results, total, err := db.SearchFiles(userID, req, listSortColumn(req.SortBy), sortDir, limit, (page-1)*limit)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not search files", err)
 		return
 	}
-	c.JSON(http.StatusOK, files)
+
+	c.JSON(http.StatusOK, sdk.V1SearchFilesResponse{Items: results, Page: page, Limit: limit, Total: total})
 }
 
 func (s *Server) MoveFile(c *gin.Context) {

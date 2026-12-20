@@ -67,9 +67,9 @@ Authenticated, under `/v1`:
 - `/v1/folder/files/:fileName`, `/v1/folder/:folderID/files/:fileName` - File search (root, or within a folder)
 - `/v1/ping` - Authenticated ping (`/ping` is the public one)
 - `/v1/trash` - Trash list/empty
+- `/v1/storage` - Storage breakdown (by type, by top-level folder, largest files)
 - `/v1/file/:fileID/share`, `/v1/folder/:folderID/share`, `/v1/shares`, `/v1/*/user-shares`, `/v1/shared-with-me` - Sharing
 - `/v1/users`, `/v1/user/...`, `/v1/logout`, `/v1/dashboard` - Users, sessions, dashboard
-- `/v1/storage` - Storage breakdown (by type, by top-level folder, largest files)
 
 ## Testing
 - Unit tests: `go test ./...` (no database or server needed; `api-tests` skips itself when no server is reachable)

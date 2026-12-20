@@ -32,6 +32,8 @@ environments without a server up.
 - **file_test.go**, **files_extra_test.go** - file upload/rename/move/trash/
   restore/purge, search, zip download, and edge cases.
 - **bulk_test.go** - bulk delete + bulk restore of a folder and a file together.
+- **conflict_test.go** - name conflicts: `keep_both`, `replace`, `skip` and `fail`
+  for move and uploads, and refused duplicate names on create and rename.
 - **upload_session_test.go**, **upload_session_extra_test.go** - chunked upload
   sessions (init, chunk, status, complete, cancel).
 - **link_share_test.go** - public share links for files and folders.

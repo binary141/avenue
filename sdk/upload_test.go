@@ -276,3 +276,38 @@ func TestUploadFileChunkedProtocol(t *testing.T) {
 		t.Errorf("returned File = %+v, want the completed record", file)
 	}
 }
+
+// The conflict choice travels in the query string, not in a multipart field, so
+// it doesn't depend on the order the parts are written in.
+func TestUploadFileWithConflictSendsQueryParam(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		conflict ConflictStrategy
+		wantURI  string
+	}{
+		{conflict: "", wantURI: "/v1/file"},
+		{conflict: ConflictReplace, wantURI: "/v1/file?conflict=replace"},
+		{conflict: ConflictFail, wantURI: "/v1/file?conflict=fail"},
+	}
+
+	for _, tt := range tests {
+		t.Run(string(tt.conflict), func(t *testing.T) {
+			t.Parallel()
+			var gotURI string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotURI = r.RequestURI
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"uuid":"new-uuid"}`))
+			}))
+			defer srv.Close()
+
+			c := NewClient(srv.URL)
+			if _, err := c.UploadFileWithConflict(http.Header{}, "a.txt", strings.NewReader("x"), "", tt.conflict); err != nil {
+				t.Fatalf("UploadFileWithConflict: %v", err)
+			}
+			if gotURI != tt.wantURI {
+				t.Errorf("request URI = %q, want %q", gotURI, tt.wantURI)
+			}
+		})
+	}
+}

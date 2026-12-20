@@ -233,12 +233,40 @@ type MessageResponse struct {
 	Error   string `json:"error"`
 }
 
+// ConflictItem is an item involved in a name conflict. In a 409 response it is
+// a request item that clashes; in a Skipped list it is one that was left out.
+// Name is the name that was taken in the destination. ID is the item's id,
+// except for an upload, which has none yet.
+type ConflictItem struct {
+	Type string `json:"type"` // FolderItemTypeFile or FolderItemTypeFolder
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name"`
+}
+
+// ConflictResponse is the body of a 409 caused by name conflicts.
+type ConflictResponse struct {
+	MessageResponse
+	Conflicts []ConflictItem `json:"conflicts"`
+}
+
+// BulkMoveResponse is the result of a move. Skipped lists the items left where
+// they were because of a name conflict (see ConflictSkip).
+type BulkMoveResponse struct {
+	MessageResponse
+	Skipped []ConflictItem `json:"skipped"`
+}
+
 // InitUploadRequest starts a chunked upload session (POST /v1/upload).
 // Parent is the destination folder's UUID, or "" for the root folder.
+//
+// Conflict says what to do if Parent already holds a file named Name when the
+// upload completes; it defaults to ConflictKeepBoth. ConflictFail is also
+// checked up front, so a clash is reported before any data is sent.
 type InitUploadRequest struct {
-	Name   string `json:"name" binding:"required"`
-	Size   int64  `json:"size" binding:"required"`
-	Parent string `json:"parent,omitempty"`
+	Name     string           `json:"name" binding:"required"`
+	Size     int64            `json:"size" binding:"required"`
+	Parent   string           `json:"parent,omitempty"`
+	Conflict ConflictStrategy `json:"conflict,omitempty" binding:"omitempty,oneof=keep_both replace fail"`
 }
 
 // UploadChunkRange is a byte range [Start, End) of a file the server has

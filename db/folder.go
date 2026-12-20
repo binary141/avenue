@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strconv"
+	"slices"
 	"time"
 
 	"github.com/binary141/avenue/sdk"
@@ -36,16 +36,40 @@ var ErrCrossOwnerMove = errors.New("cannot move items between different owners' 
 // itself or one of its own descendants.
 var ErrMoveIntoSelf = errors.New("cannot move a folder into itself or one of its own subfolders")
 
+// CreateFolder inserts f. It returns a *NameConflictError if the parent already
+// holds a live folder with that name.
 func CreateFolder(f *sdk.Folder) (string, error) {
 	if f.UUID == "" {
 		f.UUID = uuid.NewString()
 	}
-	err := DB.QueryRow(`
+
+	tx, err := DB.Beginx()
+	if err != nil {
+		return f.UUID, fmt.Errorf("unable to create folder: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	parentID := sql.NullInt64{Int64: f.ParentID, Valid: f.ParentID != 0}
+	if err := lockSiblings(tx, parentID, f.OwnerID); err != nil {
+		return f.UUID, err
+	}
+	taken, err := siblingFolderNames(tx, parentID, f.OwnerID)
+	if err != nil {
+		return f.UUID, err
+	}
+	if len(taken[f.Name]) > 0 {
+		return f.UUID, &NameConflictError{Conflicts: []sdk.ConflictItem{{Type: sdk.FolderItemTypeFolder, Name: f.Name}}}
+	}
+
+	err = tx.QueryRow(`
 		INSERT INTO folders (uuid, name, parent_id, owner_id)
 		VALUES ($1, $2, NULLIF($3, 0), $4)
 		RETURNING id, COALESCE(parent_id, 0)
 	`, f.UUID, f.Name, f.ParentID, f.OwnerID).Scan(&f.ID, &f.ParentID)
 	if err != nil {
+		return f.UUID, fmt.Errorf("unable to create folder: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
 		return f.UUID, fmt.Errorf("unable to create folder: %w", err)
 	}
 	return f.UUID, nil
@@ -75,13 +99,40 @@ func GetFolderForUser(folderID, userID string, minAccess int) (*sdk.Folder, erro
 }
 
 // UpdateFolder renames a folder if userID has edit access to it. Returns
-// sql.ErrNoRows if the folder doesn't exist or userID can't edit it.
+// sql.ErrNoRows if the folder doesn't exist or userID can't edit it, and a
+// *NameConflictError if its parent already holds another live folder with the
+// new name.
 func UpdateFolder(f sdk.Folder, userID string) error {
-	res, err := DB.Exec(
-		`UPDATE folders SET name=$2 WHERE uuid=$1 AND deleted_at IS NULL AND folder_access(id, $3::BIGINT) >= $4`,
-		f.UUID, f.Name, userID, AccessEditor,
-	)
-	return requireRowsAffected(res, err)
+	tx, err := DB.Beginx()
+	if err != nil {
+		return fmt.Errorf("unable to update folder (folderID '%s', userID '%s'): %w", f.UUID, userID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var id, ownerID int64
+	var parentID sql.NullInt64
+	if err := tx.QueryRow(
+		`SELECT id, parent_id, owner_id FROM folders WHERE uuid=$1 AND deleted_at IS NULL AND folder_access(id, $2::BIGINT) >= $3`,
+		f.UUID, userID, AccessEditor,
+	).Scan(&id, &parentID, &ownerID); err != nil {
+		return fmt.Errorf("unable to update folder (folderID '%s', userID '%s'): %w", f.UUID, userID, err)
+	}
+
+	if err := lockSiblings(tx, parentID, ownerID); err != nil {
+		return err
+	}
+	taken, err := siblingFolderNames(tx, parentID, ownerID)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(taken[f.Name], func(other int64) bool { return other != id }) {
+		return &NameConflictError{Conflicts: []sdk.ConflictItem{{Type: sdk.FolderItemTypeFolder, ID: f.UUID, Name: f.Name}}}
+	}
+
+	if _, err := tx.Exec(`UPDATE folders SET name=$2 WHERE id=$1`, id, f.Name); err != nil {
+		return fmt.Errorf("unable to update folder (folderID '%s', userID '%s'): %w", f.UUID, userID, err)
+	}
+	return tx.Commit()
 }
 
 // folderSubtreeIDs returns the id of rootID plus the ids of every folder
@@ -318,6 +369,15 @@ func BulkRestore(fileIDs, folderIDs []string, userID string) error {
 	return tx.Commit()
 }
 
+// movingItem is a file or folder being moved: where it is now and its name.
+type movingItem struct {
+	ID        int64         `db:"id"`
+	UUID      string        `db:"uuid"`
+	Name      string        `db:"name"`
+	Extension string        `db:"extension"`
+	ParentID  sql.NullInt64 `db:"parent_id"`
+}
+
 // BulkMove moves the given files and folders to a new parent folder (or the
 // root, if parent is "") for userID in a single transaction. userID needs edit
 // access to the destination folder, and to be allowed to restructure each item
@@ -326,32 +386,25 @@ func BulkRestore(fileIDs, folderIDs []string, userID string) error {
 // of UpdateFile/UpdateFolder. Moving a folder into itself or one of its own
 // descendants is rejected, since that would disconnect it from the tree, and
 // so is moving anything across owners (ErrCrossOwnerMove).
-func BulkMove(fileIDs, folderIDs []string, parent, userID string) error {
+//
+// An item whose name is already taken in the destination is handled as
+// strategy says (see sdk.ConflictStrategy); the items left where they were are
+// returned. Items already in the destination stay put and don't conflict with
+// themselves. Under sdk.ConflictFail it returns a *NameConflictError, and
+// under sdk.ConflictReplace ErrReplaceForbidden if that would trash something
+// userID may not delete.
+func BulkMove(fileIDs, folderIDs []string, parent, userID string, strategy sdk.ConflictStrategy) ([]sdk.ConflictItem, error) {
 	tx, err := DB.Beginx()
 	if err != nil {
-		return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+		return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	// destOwner is who owns the tree the items are landing in: the caller for
 	// the root, otherwise the destination folder's owner.
-	var parentID sql.NullInt64
-	var destOwner int64
-	if parent != "" {
-		var id, owner int64
-		if err := tx.QueryRow(
-			`SELECT id, owner_id FROM folders WHERE uuid=$1 AND deleted_at IS NULL AND folder_access(id, $2::BIGINT) >= $3`,
-			parent, userID, AccessEditor,
-		).Scan(&id, &owner); err != nil {
-			return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
-		}
-		parentID = sql.NullInt64{Int64: id, Valid: true}
-		destOwner = owner
-	} else {
-		destOwner, err = strconv.ParseInt(userID, 10, 64)
-		if err != nil {
-			return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
-		}
+	parentID, destOwner, err := resolveDestination(tx, parent, userID)
+	if err != nil {
+		return nil, err
 	}
 
 	var crossOwner int
@@ -366,10 +419,10 @@ func BulkMove(fileIDs, folderIDs []string, parent, userID string) error {
 			   AND file_can_restructure(id, $3::BIGINT)
 			   AND COALESCE((SELECT p.owner_id FROM folders p WHERE p.id = files.parent_id), created_by) <> $4)
 	`, pq.Array(folderIDs), pq.Array(fileIDs), userID, destOwner).Scan(&crossOwner); err != nil {
-		return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+		return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
 	}
 	if crossOwner > 0 {
-		return ErrCrossOwnerMove
+		return nil, ErrCrossOwnerMove
 	}
 
 	if len(folderIDs) > 0 && parentID.Valid {
@@ -382,32 +435,109 @@ func BulkMove(fileIDs, folderIDs []string, parent, userID string) error {
 			)
 			SELECT EXISTS(SELECT 1 FROM subtree WHERE id = $3)
 		`, pq.Array(folderIDs), userID, parentID.Int64).Scan(&inSubtree); err != nil {
-			return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+			return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
 		}
 		if inSubtree {
-			return ErrMoveIntoSelf
+			return nil, ErrMoveIntoSelf
 		}
 	}
 
-	if len(folderIDs) > 0 {
-		if _, err := tx.Exec(
-			`UPDATE folders SET parent_id=$1 WHERE uuid = ANY($2::text[]) AND deleted_at IS NULL AND folder_can_restructure(id, $3::BIGINT)`,
-			parentID, pq.Array(folderIDs), userID,
-		); err != nil {
-			return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+	if err := lockSiblings(tx, parentID, destOwner); err != nil {
+		return nil, err
+	}
+
+	var files, folders []movingItem
+	if err := tx.Select(&files, `
+		SELECT id, uuid, name, extension, parent_id FROM files
+		WHERE uuid = ANY($1::text[]) AND deleted_at IS NULL AND file_can_restructure(id, $2::BIGINT)
+		ORDER BY id
+	`, pq.Array(fileIDs), userID); err != nil {
+		return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+	}
+	if err := tx.Select(&folders, `
+		SELECT id, uuid, name, '' AS extension, parent_id FROM folders
+		WHERE uuid = ANY($1::text[]) AND deleted_at IS NULL AND folder_can_restructure(id, $2::BIGINT)
+		ORDER BY id
+	`, pq.Array(folderIDs), userID); err != nil {
+		return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+	}
+
+	takenFiles, err := siblingFileNames(tx, parentID, destOwner)
+	if err != nil {
+		return nil, err
+	}
+	takenFolders, err := siblingFolderNames(tx, parentID, destOwner)
+	if err != nil {
+		return nil, err
+	}
+
+	folderPlan := planMoves(folders, takenFolders, parentID, sdk.FolderItemTypeFolder, strategy)
+	filePlan := planMoves(files, takenFiles, parentID, sdk.FolderItemTypeFile, strategy)
+	if conflicts := append(folderPlan.conflicts, filePlan.conflicts...); len(conflicts) > 0 {
+		return nil, &NameConflictError{Conflicts: conflicts}
+	}
+
+	for _, m := range folderPlan.moves {
+		if _, err := tx.Exec(`UPDATE folders SET parent_id=$1, name=$2 WHERE id=$3`, parentID, m.name, m.id); err != nil {
+			return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
+		}
+	}
+	for _, m := range filePlan.moves {
+		if _, err := tx.Exec(`UPDATE files SET parent_id=$1, name=$2 WHERE id=$3`, parentID, m.name, m.id); err != nil {
+			return nil, fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
 		}
 	}
 
-	if len(fileIDs) > 0 {
-		if _, err := tx.Exec(`
-			UPDATE files SET parent_id=$1 WHERE uuid = ANY($2::text[]) AND deleted_at IS NULL
-			  AND file_can_restructure(id, $3::BIGINT)
-		`, parentID, pq.Array(fileIDs), userID); err != nil {
-			return fmt.Errorf("unable to bulk move (parent '%s', userID '%s'): %w", parent, userID, err)
-		}
+	// The items are in their new place, so what they replace can go. Trashing
+	// afterwards keeps an item that was inside a replaced folder from being
+	// trashed along with it.
+	if err := trashFilesTx(tx, filePlan.replaced, userID); err != nil {
+		return nil, err
+	}
+	if err := trashFoldersTx(tx, folderPlan.replaced, userID); err != nil {
+		return nil, err
 	}
 
-	return tx.Commit()
+	return append(folderPlan.skipped, filePlan.skipped...), tx.Commit()
+}
+
+// itemMove is one item to move and the name it takes there.
+type itemMove struct {
+	id   int64
+	name string
+}
+
+// movePlan is what moving a set of files or folders into one destination comes
+// to once their names are settled.
+type movePlan struct {
+	moves     []itemMove
+	replaced  []int64 // existing items to trash to make room
+	skipped   []sdk.ConflictItem
+	conflicts []sdk.ConflictItem
+}
+
+// planMoves settles the name of each item being moved into the destination dest
+// among taken, its existing siblings of the same kind. itemType is the kind,
+// for reporting.
+func planMoves(items []movingItem, taken siblings, dest sql.NullInt64, itemType string, strategy sdk.ConflictStrategy) movePlan {
+	var plan movePlan
+	for _, item := range items {
+		if item.ParentID == dest {
+			continue // already there
+		}
+
+		out := resolveName(taken, item.Name, item.Extension, strategy)
+		switch {
+		case out.Conflict:
+			plan.conflicts = append(plan.conflicts, sdk.ConflictItem{Type: itemType, ID: item.UUID, Name: out.Name})
+		case out.Skip:
+			plan.skipped = append(plan.skipped, sdk.ConflictItem{Type: itemType, ID: item.UUID, Name: item.Name})
+		default:
+			plan.moves = append(plan.moves, itemMove{id: item.ID, name: out.Name})
+			plan.replaced = append(plan.replaced, out.Replace...)
+		}
+	}
+	return plan
 }
 
 // RestoreFolder un-trashes folderID and its entire trashed subtree.

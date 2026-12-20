@@ -14,6 +14,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 - Select several files and folders at once to delete, restore, move, or copy them. A copy of a folder includes everything inside it. Copies are independent of the originals and count against the quota of the drive they land in, so you can copy out of a folder that was shared with you into your own drive. A copy whose name is already taken in the destination is named "name (1)".
 - Download a single file or a set of files as a zip.
 - Each user has a storage quota, set by an admin. Uploads that would take the user over their quota are refused, and the dashboard shows usage against it. A quota of `0` (the default) means no limit.
+- A Storage page breaks down what a drive uses by file type and by top-level folder, and lists its largest files. Files in the trash are shown separately, since they count against the quota until they're purged.
 
 **Trash and recovery**
 - Deleted files and folders go to the trash, where they can be restored.

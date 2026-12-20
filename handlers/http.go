@@ -372,6 +372,7 @@ func (s *Server) SetupRoutes() {
 
 	// -- meta routes -- //
 	securedRouterV1.GET("/dashboard", s.DashboardInfo)
+	securedRouterV1.GET("/storage", s.GetStorage)
 
 	// -- file routes -- //
 	securedRouterV1.POST("/file", s.Upload)

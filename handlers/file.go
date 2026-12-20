@@ -241,8 +241,10 @@ func (s *Server) Upload(c *gin.Context) {
 			// caller belong to the folder's owner and count against their quota,
 			// which this endpoint can't know before it starts streaming — those
 			// go through the chunked upload API instead.
-			owner, ok := resolveUploadOwner(c, userID, parent)
-			if !ok {
+			owner, err := resolveUploadOwner(userID, parent)
+			if err != nil {
+				status, msg := accessStatus(err)
+				respond(c, status, msg, err)
 				return
 			}
 			if owner != userIDInt {
@@ -437,23 +439,92 @@ func (s *Server) ListFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, files)
 }
 
+// SearchFiles finds files by name, type, size and date, across the caller's
+// drive or under one folder they can see (see sdk.SearchFilesRequest).
 func (s *Server) SearchFiles(c *gin.Context) {
-	userID, err := shared.GetUserIDFromContext(c.Request.Context())
+	userID, err := requestUserIDInt(c)
 	if err != nil {
-		respond(c, http.StatusInternalServerError, "could not get user id", err)
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
 		return
 	}
 
-	fileName := c.Param("fileName")
-	if fileName == "" {
-		respond(c, http.StatusBadRequest, "search query can't be empty", nil)
+	var req sdk.SearchFilesRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid search: %w", err))
+		return
+	}
+	if req.MaxSize != nil && *req.MaxSize < req.MinSize {
+		respond(c, http.StatusBadRequest, "", errors.New("maxSize must not be less than minSize"))
+		return
+	}
+	if !req.CreatedAfter.IsZero() && !req.CreatedBefore.IsZero() && !req.CreatedBefore.After(req.CreatedAfter) {
+		respond(c, http.StatusBadRequest, "", errors.New("createdBefore must be after createdAfter"))
 		return
 	}
 
-	files, err := db.SearchChildFiles(c.Param("folderID"), userID, fileName)
+	if req.FolderID != "" {
+		if err := checkFolderAccess(req.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
+			return
+		}
+	}
+
+	page := max(req.Page, shared.DEFAULTPAGE)
+	limit := req.Limit
+	if limit == 0 {
+		limit = shared.DEFAULTPAGELIMIT
+	}
+	sortDir := sdk.SortAsc
+	if req.Sort == sdk.SortDesc {
+		sortDir = sdk.SortDesc
+	}
+
+	results, total, err := db.SearchFiles(userID, req, listSortColumn(req.SortBy), sortDir, limit, (page-1)*limit)
 	if err != nil {
 		respond(c, http.StatusInternalServerError, "could not search files", err)
 		return
+	}
+
+	c.JSON(http.StatusOK, sdk.V1SearchFilesResponse{Items: results, Page: page, Limit: limit, Total: total})
+}
+
+// SearchFilesByName serves the deprecated path-based search routes for
+// clients that predate GET /v1/files. It runs the same search (name anywhere,
+// ignoring case, including subfolders; the whole drive when there is no
+// folder) but keeps the old response: one unpaged array of files, capped at
+// sdk.MaxLegacySearchResults and ordered by name.
+func (s *Server) SearchFilesByName(c *gin.Context) {
+	userID, err := requestUserIDInt(c)
+	if err != nil {
+		respond(c, userIDFailureStatus(err), "could not get user id", err)
+		return
+	}
+
+	var path sdk.LegacySearchPathRequest
+	if err := c.ShouldBindUri(&path); err != nil {
+		respond(c, http.StatusBadRequest, "", fmt.Errorf("invalid search: %w", err))
+		return
+	}
+
+	if path.FolderID != "" {
+		if err := checkFolderAccess(path.FolderID, strconv.FormatInt(userID, 10), db.AccessViewer); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
+			return
+		}
+	}
+
+	req := sdk.SearchFilesRequest{Query: path.FileName, FolderID: path.FolderID}
+	results, _, err := db.SearchFiles(userID, req, listSortColumn(sdk.SortByName), sdk.SortAsc, sdk.MaxLegacySearchResults, 0)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "could not search files", err)
+		return
+	}
+
+	files := make([]sdk.File, 0, len(results))
+	for _, r := range results {
+		files = append(files, r.File)
 	}
 	c.JSON(http.StatusOK, files)
 }
@@ -472,7 +543,9 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	fileID := c.Param("fileID")
-	if !requireFileAccess(c, fileID, userID, db.AccessEditor) {
+	if err := checkFileAccess(fileID, userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, fileID, userID, "file") {
@@ -480,7 +553,9 @@ func (s *Server) MoveFile(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if !requireFolderAccess(c, req.Parent, userID, db.AccessEditor) {
+		if err := checkFolderAccess(req.Parent, userID, db.AccessEditor); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
 			return
 		}
 	}
@@ -511,7 +586,9 @@ func (s *Server) UpdateFileName(c *gin.Context) {
 		return
 	}
 
-	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
+	if err := checkFileAccess(c.Param("fileID"), userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -874,7 +951,9 @@ func (s *Server) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	if !requireFileAccess(c, c.Param("fileID"), userID, db.AccessEditor) {
+	if err := checkFileAccess(c.Param("fileID"), userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFile, c.Param("fileID"), userID, "file") {

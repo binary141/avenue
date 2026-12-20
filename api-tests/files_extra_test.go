@@ -191,49 +191,6 @@ func TestMoveFileIntoAnotherUsersFolderIsRefused(t *testing.T) {
 	wantStatus(t, "MoveFile into a stranger's folder", err, http.StatusNotFound)
 }
 
-func TestSearchFiles(t *testing.T) {
-	t.Parallel()
-	client, h, ws := filesWorkspace(t)
-	sub := mustCreateFolder(t, client, h, "sub", ws)
-
-	for _, name := range []string{"100%.txt", "100x.txt", "a_b.txt", "axb.txt", "Report.txt"} {
-		mustUpload(t, client, h, name, "x", ws)
-	}
-	mustUpload(t, client, h, "100elsewhere.txt", "x", sub)
-
-	tests := []struct {
-		name   string
-		folder string
-		query  string
-		want   []string
-	}{
-		{name: "prefix match", folder: ws, query: "100", want: []string{"100%.txt", "100x.txt"}},
-		{name: "percent is matched literally", folder: ws, query: "100%", want: []string{"100%.txt"}},
-		{name: "underscore is matched literally", folder: ws, query: "a_", want: []string{"a_b.txt"}},
-		{name: "match is by prefix, not substring", folder: ws, query: "txt", want: nil},
-		{name: "search is scoped to the folder", folder: sub, query: "100", want: []string{"100elsewhere.txt"}},
-		{name: "no match", folder: ws, query: "zzz", want: nil},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			files, err := client.SearchFiles(h, tt.folder, tt.query)
-			if err != nil {
-				t.Fatalf("SearchFiles: %v", err)
-			}
-			got := make([]string, 0, len(files))
-			for _, f := range files {
-				got = append(got, f.Name)
-			}
-			sort.Strings(got)
-			if !slices.Equal(got, tt.want) && len(got)+len(tt.want) > 0 {
-				t.Errorf("SearchFiles(%q) = %v, want %v", tt.query, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestListFolderContentsOrderingFilteringAndPaging(t *testing.T) {
 	t.Parallel()
 	client, h, ws := filesWorkspace(t)

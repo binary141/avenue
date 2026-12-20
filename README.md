@@ -10,7 +10,8 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 
 **Store and organize files**
 - Upload files, including large ones, in resumable chunks. Uploads are capped per file by `MAX_FILE_BYTE_SIZE`.
-- Organize files in nested folders. Rename, move, and search by file name from the root or within a folder.
+- Organize files in nested folders and rename or move them.
+- Search your whole drive, or one folder and everything under it, by any part of a file name (ignoring case). Narrow results by type, size, and upload date. Each result links to the folder it's in.
 - Select several files at once to delete, restore, or move them.
 - When an upload or move lands on a name that is already taken in the destination, you choose what happens (API field `conflict`): `keep_both` (the default) names the new item "name (1)", `replace` moves the existing item to the trash, `skip` leaves the clashing item out, and `fail` refuses the request with a `409` that lists the clashing names and changes nothing. A move in the web app asks you when names clash. Uploads don't take `skip`, since they carry one file. Public upload links always keep both, so a visitor can never replace anything. Creating a folder, or renaming a file or folder, to a name that is taken is refused with a `409`. Files and folders don't clash with each other.
 - Move files and folders by dragging them onto a folder, or onto a folder in the breadcrumb trail. Dragging a selected item moves the whole selection. As with "Move to…", you choose what happens when names clash.

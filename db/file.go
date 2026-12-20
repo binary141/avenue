@@ -406,51 +406,10 @@ func CountChildFiles(parentID, userID string) (int, error) {
 }
 
 // escapeLikePattern escapes LIKE wildcard characters so user input is
-// matched literally except for the trailing '%' SearchChildFiles appends.
+// matched literally inside the '%' wildcards SearchFiles wraps it in.
 func escapeLikePattern(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(s)
-}
-
-// SearchChildFiles returns files directly inside parentID (or the root, if
-// parentID is "") that userID can see and whose name starts with namePrefix.
-func SearchChildFiles(parentID, userID, namePrefix string) ([]sdk.File, error) {
-	pattern := escapeLikePattern(namePrefix) + "%"
-
-	query := `
-		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
-		FROM files
-		WHERE parent_id = (SELECT id FROM folders WHERE uuid = $1 AND folder_access(id, $3::BIGINT) >= $4)
-		  AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
-		ORDER BY name, id
-	`
-	args := []any{parentID, pattern, userID, AccessViewer}
-	if parentID == "" {
-		query = `
-		SELECT id, uuid, name, extension, mime_type, file_size, checksum, created_by, created_at
-		FROM files
-		WHERE parent_id IS NULL AND created_by=$1::BIGINT AND name LIKE $2 ESCAPE '\' AND deleted_at IS NULL
-		ORDER BY name, id
-	`
-		args = []any{userID, pattern}
-	}
-	rows, err := DB.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("unable to search child files: %w", err)
-	}
-	defer func() { _ = rows.Close() }() // read-only cursor; a close error is not actionable
-
-	var files []sdk.File
-	for rows.Next() {
-		var f sdk.File
-		var checksum sql.NullString
-		if err := rows.Scan(&f.ID, &f.UUID, &f.Name, &f.Extension, &f.MimeType, &f.FileSize, &checksum, &f.CreatedBy, &f.CreatedAt); err != nil {
-			return nil, fmt.Errorf("unable to search child files: %w", err)
-		}
-		f.Checksum = checksum.String
-		files = append(files, f)
-	}
-	return files, rows.Err()
 }
 
 // RenameFile renames a file if userID has edit access to it, setting its

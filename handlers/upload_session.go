@@ -86,8 +86,10 @@ func (s *Server) InitUpload(c *gin.Context) {
 	// Uploading into a folder shared with the caller stores the file in the
 	// folder owner's drive, so it's the owner's quota that applies. This also
 	// checks the caller may upload to req.Parent at all.
-	ownerID, ok := resolveUploadOwner(c, userID, req.Parent)
-	if !ok {
+	ownerID, err := resolveUploadOwner(userID, req.Parent)
+	if err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -363,8 +365,10 @@ func (s *Server) CompleteUpload(c *gin.Context) {
 
 	// Re-check access rather than trusting what InitUpload saw: the share may
 	// have been revoked while the upload was in flight.
-	ownerID, ok := resolveUploadOwner(c, userID, session.Parent)
-	if !ok {
+	ownerID, err := resolveUploadOwner(userID, session.Parent)
+	if err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 

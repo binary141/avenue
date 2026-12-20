@@ -67,18 +67,6 @@ func (c *Client) ListFiles(h http.Header) ([]File, error) {
 	return out, err
 }
 
-// SearchFiles searches for files by name within a folder. Pass "" for
-// folderID to search the root folder.
-func (c *Client) SearchFiles(h http.Header, folderID, fileName string) ([]File, error) {
-	var out []File
-	path := fmt.Sprintf("/v1/folder/files/%s", url.PathEscape(fileName))
-	if folderID != "" {
-		path = fmt.Sprintf("/v1/folder/%s/files/%s", folderID, url.PathEscape(fileName))
-	}
-	err := c.request(h, http.MethodGet, path, nil, &out)
-	return out, err
-}
-
 // DownloadFile streams a file's contents. The caller must close the
 // returned response body. The file name is available on
 // resp.Header.Get("Content-Disposition").

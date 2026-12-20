@@ -32,8 +32,10 @@ func (s *Server) CreateFolder(c *gin.Context) {
 	// A folder created inside a shared folder belongs to that folder's owner
 	// — every folder in a tree has the same owner, which is what lets access
 	// checks and quota accounting work per tree.
-	ownerIDInt, ok := resolveUploadOwner(c, userID, req.Parent)
-	if !ok {
+	ownerIDInt, err := resolveUploadOwner(userID, req.Parent)
+	if err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -79,7 +81,9 @@ func (s *Server) DeleteFolder(c *gin.Context) {
 	}
 
 	folderID := c.Param("folderID")
-	if !requireFolderAccess(c, folderID, userID, db.AccessEditor) {
+	if err := checkFolderAccess(folderID, userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 	if !requireRestructure(c, db.CanRestructureFolder, folderID, userID, "folder") {
@@ -188,7 +192,9 @@ func (s *Server) BulkMove(c *gin.Context) {
 	}
 
 	if req.Parent != "" {
-		if !requireFolderAccess(c, req.Parent, userID, db.AccessEditor) {
+		if err := checkFolderAccess(req.Parent, userID, db.AccessEditor); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
 			return
 		}
 	}
@@ -298,7 +304,9 @@ func (s *Server) UpdateFolderName(c *gin.Context) {
 		return
 	}
 
-	if !requireFolderAccess(c, c.Param("folderID"), userID, db.AccessEditor) {
+	if err := checkFolderAccess(c.Param("folderID"), userID, db.AccessEditor); err != nil {
+		status, msg := accessStatus(err)
+		respond(c, status, msg, err)
 		return
 	}
 
@@ -345,6 +353,18 @@ func buildBreadcrumbs(folderParents []sdk.Folder) []sdk.Breadcrumb {
 	return crumbs
 }
 
+// listSortColumn maps a sortBy value to the column folder listings and
+// searches order by, defaulting to the name.
+func listSortColumn(sortBy sdk.SortBy) string {
+	switch sortBy {
+	case sdk.SortBySize:
+		return "file_size"
+	case sdk.SortByDate:
+		return "created_at"
+	}
+	return "name"
+}
+
 func (s *Server) ListFolderContents(c *gin.Context) {
 	userID, err := shared.GetUserIDFromContext(c.Request.Context())
 	if err != nil {
@@ -357,13 +377,7 @@ func (s *Server) ListFolderContents(c *gin.Context) {
 		sortDir = sdk.SortDesc
 	}
 
-	sortColumn := "name"
-	switch sdk.SortBy(c.Query("sortBy")) {
-	case sdk.SortBySize:
-		sortColumn = "file_size"
-	case sdk.SortByDate:
-		sortColumn = "created_at"
-	}
+	sortColumn := listSortColumn(sdk.SortBy(c.Query("sortBy")))
 
 	page, limit, offset := shared.ParsePagination(c.Query("page"), c.Query("limit"))
 
@@ -384,7 +398,9 @@ func (s *Server) ListFolderContents(c *gin.Context) {
 			respond(c, http.StatusInternalServerError, "could not check folder access", err)
 			return
 		}
-		if !checkAccess(c, access, db.AccessViewer, "folder") {
+		if err := accessLevelError(access, db.AccessViewer, "folder"); err != nil {
+			status, msg := accessStatus(err)
+			respond(c, status, msg, err)
 			return
 		}
 	}

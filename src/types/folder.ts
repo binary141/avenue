@@ -37,6 +37,18 @@ export interface FolderItem {
   created_by?: number;
   created_at: string;
   deleted_at?: string;
+  // Only on search results: the file's folder UUID and name, both '' for a
+  // file in the drive root.
+  parent?: string;
+  folder_name?: string;
+}
+
+// Mirrors sdk.V1SearchFilesResponse (GET /v1/files).
+export interface SearchResponse {
+  items: Omit<FolderItem, 'type'>[];
+  page: number;
+  limit: number;
+  total: number;
 }
 
 export interface Breadcrumb {

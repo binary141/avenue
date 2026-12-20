@@ -32,6 +32,7 @@ const (
 	FileDownload EventType = "file.download"
 	FileRename   EventType = "file.rename"
 	FileMove     EventType = "file.move"
+	FileCopy     EventType = "file.copy"
 	FileDelete   EventType = "file.delete"
 	FileRestore  EventType = "file.restore"
 	FilePurge    EventType = "file.purge"
@@ -39,6 +40,7 @@ const (
 	FolderCreate  EventType = "folder.create"
 	FolderRename  EventType = "folder.rename"
 	FolderMove    EventType = "folder.move"
+	FolderCopy    EventType = "folder.copy"
 	FolderDelete  EventType = "folder.delete"
 	FolderRestore EventType = "folder.restore"
 	FolderPurge   EventType = "folder.purge"
@@ -57,8 +59,8 @@ const (
 // seed rows in migration 0024.
 var eventTypes = []EventType{
 	UserLogin, UserLoginFailed, UserLogout, UserDelete, UserRestore, UserPurge,
-	FileUpload, FileDownload, FileRename, FileMove, FileDelete, FileRestore, FilePurge,
-	FolderCreate, FolderRename, FolderMove, FolderDelete, FolderRestore, FolderPurge,
+	FileUpload, FileDownload, FileRename, FileMove, FileCopy, FileDelete, FileRestore, FilePurge,
+	FolderCreate, FolderRename, FolderMove, FolderCopy, FolderDelete, FolderRestore, FolderPurge,
 	ShareLinkCreate, ShareLinkUpdate, ShareLinkRevoke, ShareLinkAccess,
 	UserShareCreate, UserShareUpdate, UserShareRevoke,
 }

@@ -149,6 +149,16 @@ func (c *Client) BulkMove(h http.Header, req BulkMoveRequest) (MessageResponse, 
 	return out, err
 }
 
+// BulkCopy copies a batch of files and folders into a destination folder in a
+// single request. Unlike a move, the destination may belong to a different
+// drive than the originals (for example, copying out of a folder shared with
+// you into your own drive).
+func (c *Client) BulkCopy(h http.Header, req BulkCopyRequest) (BulkCopyResponse, error) {
+	var out BulkCopyResponse
+	err := c.request(h, http.MethodPost, "/v1/files/bulk-copy", req, &out)
+	return out, err
+}
+
 // EmptyTrash permanently deletes everything the user has trashed.
 func (c *Client) EmptyTrash(h http.Header) error {
 	return c.request(h, http.MethodPost, "/v1/trash/empty", nil, nil)

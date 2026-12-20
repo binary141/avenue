@@ -233,6 +233,16 @@ type MessageResponse struct {
 	Error   string `json:"error"`
 }
 
+// BulkCopyResponse is the result of a copy (POST /v1/files/bulk-copy). FileIDs
+// and FolderIDs hold the IDs of the new top-level copies, in the order the
+// originals were requested. Items nested inside a copied folder are copies
+// too but aren't listed.
+type BulkCopyResponse struct {
+	Message   string   `json:"message"`
+	FileIDs   []string `json:"fileIds"`
+	FolderIDs []string `json:"folderIds"`
+}
+
 // InitUploadRequest starts a chunked upload session (POST /v1/upload).
 // Parent is the destination folder's UUID, or "" for the root folder.
 type InitUploadRequest struct {

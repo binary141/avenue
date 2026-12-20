@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/binary141/avenue/audit"
-	"github.com/binary141/avenue/db"
 	"github.com/binary141/avenue/logger"
 	"github.com/binary141/avenue/sdk"
 	"github.com/binary141/avenue/shared"
@@ -97,12 +96,12 @@ func (s *Server) recordAudit(c *gin.Context, eventType audit.EventType, bodies .
 
 	// Public routes read the token here, but the session lookup is a database
 	// read, so it happens in the background with the write.
-	token, _ := requestSessionToken(c)
+	cred, _ := requestCredential(c)
 	events := auditEvents(eventType, 0, ip, bodies)
 	go func() {
 		defer recoverAuditPanic(len(events))
 
-		userID := sessionUserID(token)
+		userID := credentialAuditUserID(cred)
 		for i := range events {
 			events[i].UserID = userID
 		}
@@ -124,22 +123,22 @@ func auditEvents(eventType audit.EventType, userID int64, ip string, bodies []ma
 	return events
 }
 
-// sessionUserID returns the user ID for a session token, or 0 for an empty,
+// credentialAuditUserID returns the user ID for a credential, or 0 for an empty,
 // unknown, or expired token. A database failure is logged and also gives 0, so
 // the event is recorded as anonymous rather than dropped.
-func sessionUserID(token string) int64 {
-	if token == "" {
+func credentialAuditUserID(cred credential) int64 {
+	if cred.token == "" {
 		return 0
 	}
-	session, valid, err := db.IsValidSession(token)
+	userID, valid, err := credentialUserID(cred)
 	if err != nil {
-		logger.Errorf("audit: unable to check session for audit event: %v", err)
+		logger.Errorf("audit: unable to check credential for audit event: %v", err)
 		return 0
 	}
 	if !valid {
 		return 0
 	}
-	return session.UserId
+	return userID
 }
 
 // shareTokenRef identifies a share link in the audit log without storing its

@@ -53,6 +53,9 @@ const (
 	UserShareCreate EventType = "user_share.create"
 	UserShareUpdate EventType = "user_share.update"
 	UserShareRevoke EventType = "user_share.revoke"
+
+	APITokenCreate EventType = "api_token.create"
+	APITokenRevoke EventType = "api_token.revoke"
 )
 
 // eventTypes lists every type the module accepts. Keep it in step with the
@@ -63,6 +66,7 @@ var eventTypes = []EventType{
 	FolderCreate, FolderRename, FolderMove, FolderCopy, FolderDelete, FolderRestore, FolderPurge,
 	ShareLinkCreate, ShareLinkUpdate, ShareLinkRevoke, ShareLinkAccess,
 	UserShareCreate, UserShareUpdate, UserShareRevoke,
+	APITokenCreate, APITokenRevoke,
 }
 
 // EventTypes returns every accepted event type, in the order they are defined.

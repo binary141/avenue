@@ -14,7 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestRequestSessionToken(t *testing.T) {
+func TestRequestCredential(t *testing.T) {
 	t.Parallel()
 
 	sessionCookie := &http.Cookie{Name: string(shared.SESSIONCOOKIENAME), Value: "cookie-token"}
@@ -25,6 +25,7 @@ func TestRequestSessionToken(t *testing.T) {
 		header    string
 		cookie    *http.Cookie
 		wantToken string
+		wantAPI   bool
 		wantOK    bool
 	}{
 		{name: "authorization header", target: "/x", header: "Token h-token", wantToken: "h-token", wantOK: true},
@@ -40,6 +41,10 @@ func TestRequestSessionToken(t *testing.T) {
 		{name: "header repeating the Token prefix", target: "/x", header: "Token Token abc123", wantOK: false},
 		{name: "nothing supplied", target: "/x", wantOK: false},
 		{name: "malformed header and nothing else", target: "/x", header: "Bearer nope", wantOK: false},
+		{name: "api token in header", target: "/x", header: "Token avt_abc", wantToken: "avt_abc", wantAPI: true, wantOK: true},
+		// Nothing sets an API token as a cookie, so one there is just an
+		// unknown session token.
+		{name: "api token in cookie is a session token", target: "/x", cookie: &http.Cookie{Name: string(shared.SESSIONCOOKIENAME), Value: "avt_abc"}, wantToken: "avt_abc", wantOK: true},
 	}
 
 	for _, tt := range tests {
@@ -53,9 +58,9 @@ func TestRequestSessionToken(t *testing.T) {
 				c.Request.AddCookie(tt.cookie)
 			}
 
-			token, ok := requestSessionToken(c)
-			if ok != tt.wantOK || token != tt.wantToken {
-				t.Errorf("requestSessionToken() = (%q, %v), want (%q, %v)", token, ok, tt.wantToken, tt.wantOK)
+			cred, ok := requestCredential(c)
+			if ok != tt.wantOK || cred.token != tt.wantToken || cred.isAPIToken != tt.wantAPI {
+				t.Errorf("requestCredential() = (%+v, %v), want ({token:%s isAPIToken:%v}, %v)", cred, ok, tt.wantToken, tt.wantAPI, tt.wantOK)
 			}
 		})
 	}

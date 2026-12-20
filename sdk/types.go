@@ -306,3 +306,30 @@ type SharedWithMeItem struct {
 	SharedByEmail string    `json:"shared_by_email"`
 	SharedAt      time.Time `json:"shared_at"`
 }
+
+// APITokenPrefix starts every personal access token. Send a token as
+// "Authorization: Token <token>", the same header a session uses.
+const APITokenPrefix = "avt_"
+
+// MaxAPITokens caps how many unexpired tokens one user may hold.
+const MaxAPITokens = 50
+
+// APIToken is a personal access token as listed to its owner. The token
+// itself is only returned once, by CreateAPIToken. Prefix is its first
+// characters, to tell tokens apart.
+type APIToken struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	ExpiresAt  *time.Time `json:"expiresAt"`
+	LastUsedAt *time.Time `json:"lastUsedAt"`
+	LastUsedIP string     `json:"lastUsedIp"`
+}
+
+// CreatedAPIToken is the response to creating a token: the token's details
+// plus the token itself, which can't be retrieved again.
+type CreatedAPIToken struct {
+	APIToken
+	Token string `json:"token"`
+}

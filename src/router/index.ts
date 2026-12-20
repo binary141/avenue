@@ -44,6 +44,11 @@ const router = createRouter({
             component: () => import('@/views/SessionsPage.vue'),
         },
         {
+            path: '/tokens',
+            name: 'api-tokens',
+            component: () => import('@/views/ApiTokensPage.vue'),
+        },
+        {
             path: '/admin',
             name: 'admin',
             component: () => import('@/views/AdminPage.vue'),

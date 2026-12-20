@@ -403,9 +403,9 @@ func (s *Server) DeleteUser(c *gin.Context) {
 		return
 	}
 
-	// Sessions are revoked now rather than left valid, so they don't come back
-	// to life when the account is restored.
-	if err := db.DeleteSessionsForUser(target.ID); err != nil {
+	// Sessions and API tokens are revoked now rather than left valid, so they
+	// don't come back to life when the account is restored.
+	if err := db.SignOutEverywhere(target.ID); err != nil {
 		logger.Errorf("revoke sessions after user delete (id '%d'): %v", target.ID, err)
 	}
 
@@ -633,11 +633,12 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	// Signed-in sessions are revoked so the user is out immediately, not at their
-	// next request. The session check also refuses disabled accounts, so a
-	// failure here is logged rather than failing the update.
+	// Signed-in sessions and API tokens are revoked so the user is out
+	// immediately, not at their next request, and re-enabling the account
+	// doesn't bring them back. The auth check also refuses disabled accounts,
+	// so a failure here is logged rather than failing the update.
 	if disablesLogin {
-		if err := db.DeleteSessionsForUser(updatedUser.ID); err != nil {
+		if err := db.SignOutEverywhere(updatedUser.ID); err != nil {
 			logger.Errorf("revoke sessions after sign-in disabled: %v", err)
 		}
 	}
@@ -652,11 +653,12 @@ func (s *Server) UpdateProfile(c *gin.Context) {
 			return
 		}
 
-		// Sessions opened with the old password are signed out. An admin
-		// resetting someone else's password has no session of that user to keep.
+		// Sessions opened with the old password are signed out and API tokens
+		// revoked. An admin resetting someone else's password has no session of
+		// that user to keep.
 		if isSelf {
-			revokeOtherSessions(c, updatedUser.ID)
-		} else if err := db.DeleteSessionsForUser(updatedUser.ID); err != nil {
+			revokeOtherCredentials(c, updatedUser.ID)
+		} else if err := db.SignOutEverywhere(updatedUser.ID); err != nil {
 			logger.Errorf("revoke sessions after admin password change: %v", err)
 		}
 	}
@@ -701,21 +703,29 @@ func (s *Server) UpdatePassword(c *gin.Context) {
 		return
 	}
 
-	revokeOtherSessions(c, u.ID)
+	revokeOtherCredentials(c, u.ID)
 
 	c.JSON(http.StatusOK, u)
 }
 
-// revokeOtherSessions signs out every session of userID except the one making
-// this request. Failures are only logged because the password change that
-// calls it already succeeded.
-func revokeOtherSessions(c *gin.Context, userID int64) {
+// revokeOtherCredentials signs out every session of userID except the one
+// making this request, and revokes all of their API tokens, so a password
+// change also cuts off whoever may have used the old password to create one.
+// A request made with an API token has no session to keep. Failures are only
+// logged because the password change that calls it already succeeded.
+func revokeOtherCredentials(c *gin.Context, userID int64) {
 	currentSessionID, err := shared.GetSessionIDFromContext(c.Request.Context())
 	if err != nil {
+		if err := db.SignOutEverywhere(userID); err != nil {
+			logger.Errorf("sign out everywhere after password change (userID '%d'): %v", userID, err)
+		}
 		return
 	}
 	if err := db.DeleteOtherSessions(userID, currentSessionID); err != nil {
-		logger.Errorf("revoke other sessions after password change: %v", err)
+		logger.Errorf("revoke other sessions after password change (userID '%d'): %v", userID, err)
+	}
+	if err := db.DeleteAPITokensForUser(userID); err != nil {
+		logger.Errorf("revoke api tokens after password change (userID '%d'): %v", userID, err)
 	}
 }
 

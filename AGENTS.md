@@ -57,7 +57,7 @@ Go module `github.com/binary141/avenue`, rooted at the repository root (one modu
 - `docker-compose.yml`, `docker-compose.override.yml`, `Dockerfile`, `Dockerfile.local` - Dev/prod environments. `docker-compose.yml` is dev-only; the override (auto-loaded) adds the source mount for hot reload. `Dockerfile.local` has the `live-dev` hot-reload stage; `Dockerfile` builds the frontend and the `prod` binary
 
 ## Key Endpoints
-Defined in `handlers/http.go`. Public (no session): `/ping`, `/login` (takes `clientType`: `web` by default, `mobile`, or `cli`), `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, share links under `/api/share/:token` and `/api/share/folder/:token/...`, and single-use download links at `/api/download/:token`. Sessions are only accepted from the `Authorization: Token <id>` header or the session cookie, never a URL query param.
+Defined in `handlers/http.go`. Public (no session): `/ping`, `/login` (takes `clientType`: `web` by default, `mobile`, or `cli`), `/loginMeta`, `/register`, `/forgot-password`, `/reset-password`, share links under `/api/share/:token` and `/api/share/folder/:token/...`, and single-use download links at `/api/download/:token`. Sessions are only accepted from the `Authorization: Token <id>` header or the session cookie, never a URL query param. Personal access tokens (prefix `avt_`) use the same header, never a cookie, and are refused (403) on the credential routes behind `sessionRequired`.
 
 Authenticated, under `/v1`:
 - `/v1/file`, `/v1/file/:fileID`, `/v1/files/...` (zip, bulk-delete/restore/move/copy) - Files
@@ -69,6 +69,7 @@ Authenticated, under `/v1`:
 - `/v1/trash` - Trash list/empty
 - `/v1/file/:fileID/share`, `/v1/folder/:folderID/share`, `/v1/shares`, `/v1/*/user-shares`, `/v1/shared-with-me` - Sharing
 - `/v1/users`, `/v1/user/...`, `/v1/logout`, `/v1/dashboard` - Users, sessions, dashboard
+- `/v1/user/tokens`, `/v1/user/tokens/:tokenID` - Personal access tokens (list, create, revoke)
 
 ## Testing
 - Unit tests: `go test ./...` (no database or server needed; `api-tests` skips itself when no server is reachable)

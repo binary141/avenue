@@ -207,7 +207,9 @@ func TestSearchFilesLegacyRoutes(t *testing.T) {
 
 	projects := mustCreateFolder(t, client, h, "Projects", "")
 	deep := mustCreateFolder(t, client, h, "Deep", projects)
-	mustUploadChunked(t, client, h, "Report.pdf", "r", "")
+	// Lowercase names, so the expected name order holds under both C and
+	// locale collations; the uppercase query still checks case is ignored.
+	mustUploadChunked(t, client, h, "report.pdf", "r", "")
 	mustUploadChunked(t, client, h, "100%.txt", "x", "")
 	mustUploadChunked(t, client, h, "deep report.txt", "d", deep)
 	mustUploadChunked(t, client, h, "other.txt", "o", projects)
@@ -226,7 +228,7 @@ func TestSearchFilesLegacyRoutes(t *testing.T) {
 		query  string
 		want   []string
 	}{
-		{name: "root route searches the whole drive, ignoring case", folder: "", query: "REPORT", want: []string{"Report.pdf", "deep report.txt"}},
+		{name: "root route searches the whole drive, ignoring case", folder: "", query: "REPORT", want: []string{"deep report.txt", "report.pdf"}},
 		{name: "folder route includes subfolders", folder: projects, query: "report", want: []string{"deep report.txt"}},
 		{name: "special characters are matched literally", folder: "", query: "100%", want: []string{"100%.txt"}},
 		{name: "no match is an empty array", folder: projects, query: "zzz", want: []string{}},

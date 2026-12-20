@@ -632,6 +632,7 @@ import BreadCrumbs from './components/BreadCrumbs.vue'
 import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/utils/api';
+import { FILE_CATEGORIES } from '@/utils/fileTypes';
 import type { Breadcrumb, FolderAccess, FolderItem, FolderContents, SearchResponse } from '@/types/folder';
 import SpinnerView from './components/SpinnerView.vue';
 import ErrorMessage from './components/ErrorMessage.vue';
@@ -642,7 +643,6 @@ import FileViewer from '@/components/FileViewer.vue';
 import UserShareModal from '@/components/UserShareModal.vue';
 import { useUsersStore } from '../stores/users';
 import { confirm } from '@/composables/confirm';
-import { FILE_CATEGORIES } from '@/utils/fileTypes';
 
 const route = useRoute();
 const emit = defineEmits(['close-menu']);

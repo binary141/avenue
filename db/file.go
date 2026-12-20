@@ -49,7 +49,25 @@ func nextAvailableFileName(q sqlx.Queryer, parentID string, ownerID int64, name,
 		return "", fmt.Errorf("unable to find next available file name: %w", err)
 	}
 
-	return uniqueName(existing, name, extension), nil
+	if _, ok := existing[name]; !ok {
+		return name, nil
+	}
+
+	// name already includes ".extension" (e.g. "file.pdf"), so the " (N)"
+	// suffix needs to land before that, not after.
+	base := name
+	suffix := ""
+	if extension != "" {
+		base = strings.TrimSuffix(name, "."+extension)
+		suffix = "." + extension
+	}
+
+	for n := 1; ; n++ {
+		candidate := fmt.Sprintf("%s (%d)%s", base, n, suffix)
+		if _, ok := existing[candidate]; !ok {
+			return candidate, nil
+		}
+	}
 }
 
 // CreateFile inserts file (de-duplicating its name against its siblings) and

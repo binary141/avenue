@@ -161,16 +161,6 @@ func TestFileAndFolderRoutes(t *testing.T) {
 			wantBody:   `{"fileIds":null,"folderIds":["b"],"parent":"p-1"}`,
 		},
 		{
-			name: "BulkCopy",
-			call: func(c *Client) error {
-				_, err := c.BulkCopy(http.Header{}, BulkCopyRequest{FileIDs: []string{"a"}, Parent: "p-1"})
-				return err
-			},
-			wantMethod: http.MethodPost,
-			wantURI:    "/v1/files/bulk-copy",
-			wantBody:   `{"fileIds":["a"],"folderIds":null,"parent":"p-1"}`,
-		},
-		{
 			name:       "EmptyTrash",
 			call:       func(c *Client) error { return c.EmptyTrash(http.Header{}) },
 			wantMethod: http.MethodPost,

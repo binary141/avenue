@@ -196,15 +196,3 @@ type CreateUserShareRequest struct {
 type UpdateUserShareRequest struct {
 	Role string `json:"role" binding:"required,oneof=viewer editor"`
 }
-
-// CreateAPITokenRequest creates a personal access token. ExpiresAt must be in
-// the future; omit it for a token that never expires.
-type CreateAPITokenRequest struct {
-	Name      string     `json:"name" binding:"required,min=1,max=64"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-}
-
-// APITokenPathRequest names the token in /v1/user/tokens/:tokenID.
-type APITokenPathRequest struct {
-	TokenID int64 `uri:"tokenID" binding:"required,min=1"`
-}

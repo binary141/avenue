@@ -11,8 +11,9 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 **Store and organize files**
 - Upload files, including large ones, in resumable chunks. Uploads are capped per file by `MAX_FILE_BYTE_SIZE`.
 - Organize files in nested folders. Rename, move, and search by file name from the root or within a folder.
-- Select several files and folders at once to delete, restore, move, or copy them. A copy of a folder includes everything inside it. Copies are independent of the originals and count against the quota of the drive they land in, so you can copy out of a folder that was shared with you into your own drive. A copy whose name is already taken in the destination is named "name (1)".
-- Move files and folders by dragging them onto a folder, or onto a folder in the breadcrumb trail. Dragging a selected item moves the whole selection.
+- Select several files at once to delete, restore, or move them.
+- When an upload or move lands on a name that is already taken in the destination, you choose what happens (API field `conflict`): `keep_both` (the default) names the new item "name (1)", `replace` moves the existing item to the trash, `skip` leaves the clashing item out, and `fail` refuses the request with a `409` that lists the clashing names and changes nothing. A move in the web app asks you when names clash. Uploads don't take `skip`, since they carry one file. Public upload links always keep both, so a visitor can never replace anything. Creating a folder, or renaming a file or folder, to a name that is taken is refused with a `409`. Files and folders don't clash with each other.
+- Move files and folders by dragging them onto a folder, or onto a folder in the breadcrumb trail. Dragging a selected item moves the whole selection. As with "Move to…", you choose what happens when names clash.
 - Download a single file or a set of files as a zip.
 - Each user has a storage quota, set by an admin. Uploads that would take the user over their quota are refused, and the dashboard shows usage against it. A quota of `0` (the default) means no limit.
 

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/binary141/avenue/db"
+	"github.com/binary141/avenue/sdk"
 
 	"github.com/gin-gonic/gin"
 )
@@ -78,10 +79,33 @@ func resolveUploadOwner(c *gin.Context, userID, parent string) (int64, bool) {
 	return ownerID, true
 }
 
-// respondMoveError maps a db.BulkMove failure to a response: a missing
-// destination is 404, a cross-owner move 403, a folder moved into itself 422,
-// anything else 500. kind names what was moved, for the messages.
+// respondNameConflict writes the response for a name conflict and reports
+// whether err was one: a request that must not clash with existing names gets a
+// 409 listing what clashed, and a replace that would trash something the
+// caller may not delete gets a 403. Any other error is left for the caller.
+func respondNameConflict(c *gin.Context, err error) bool {
+	var conflict *db.NameConflictError
+	switch {
+	case errors.As(err, &conflict):
+		c.AbortWithStatusJSON(http.StatusConflict, sdk.ConflictResponse{
+			MessageResponse: sdk.MessageResponse{Message: "name conflict", Error: err.Error()},
+			Conflicts:       conflict.Conflicts,
+		})
+		return true
+	case errors.Is(err, db.ErrReplaceForbidden):
+		respond(c, http.StatusForbidden, "", err)
+		return true
+	}
+	return false
+}
+
+// respondMoveError maps a db.BulkMove failure to a response: a name conflict
+// is 409 (see respondNameConflict), a missing destination 404, a cross-owner
+// move 403, a folder moved into itself 422, anything else 500. kind names what was moved, for the messages.
 func respondMoveError(c *gin.Context, err error, kind string) {
+	if respondNameConflict(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		respond(c, http.StatusNotFound, "destination folder not found", err)

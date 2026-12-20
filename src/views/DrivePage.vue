@@ -21,6 +21,7 @@
         class="w-full name-input"
         @keyup.enter="confirmNameModal"
       />
+      <ErrorMessage :msg="nameModalError" @clear="nameModalError = ''" />
 
       <template #footer>
         <AppButton variant="secondary" size="sm" @click="closeNameModal">Cancel</AppButton>
@@ -66,14 +67,6 @@
         @click="openBulkMoveModal"
       >
         Move
-      </AppButton>
-
-      <AppButton
-        size="sm"
-        :disabled="selectedFiles.size === 0 && selectedFolders.size === 0"
-        @click="openBulkCopyModal"
-      >
-        Copy
       </AppButton>
 
       <AppButton
@@ -209,7 +202,6 @@
                     <button v-if="isOwner" class="row-menu-item" @click="openUserShareModal(item); openMenuId = null">Share with people…</button>
                     <button v-if="isOwner && folderSharingEnabled" class="row-menu-item" @click="openFolderShareModal(item); openMenuId = null">Share via link…</button>
                     <button v-if="isOwner" class="row-menu-item" @click="openMoveModal(item); openMenuId = null">Move to…</button>
-                    <button class="row-menu-item" @click="openCopyModal(item); openMenuId = null">Copy to…</button>
                     <button class="row-menu-item row-menu-item--danger" @click="deleteFolder(item.uuid, item.name); openMenuId = null">Delete</button>
                   </div>
                 </span>
@@ -251,7 +243,6 @@
                   <div v-if="openMenuId === 'file-' + item.uuid" class="row-menu" :style="rowMenuStyle" @click.stop>
                     <button class="row-menu-item" @click="openFileEditModal(item); openMenuId = null">Rename</button>
                     <button v-if="isOwner" class="row-menu-item" @click="openMoveModal(item); openMenuId = null">Move to…</button>
-                    <button class="row-menu-item" @click="openCopyModal(item); openMenuId = null">Copy to…</button>
                     <button v-if="isOwner" class="row-menu-item" @click="openUserShareModal(item); openMenuId = null">Share with people…</button>
                     <button v-if="isOwner && fileSharingEnabled" class="row-menu-item" @click="openShareModal(item); openMenuId = null">Share via link…</button>
                     <button class="row-menu-item row-menu-item--danger" @click="deleteFile(item.uuid, item.name); openMenuId = null">Delete</button>
@@ -525,7 +516,7 @@
       <template #header>
         <div>
           <h3 class="text-lg font-bold mb-1">
-            {{ movingSingleName ? `${pickerVerb} "${movingSingleName}"` : `${pickerVerb} ${movingFileIds.length + movingFolderIds.length} items` }}
+            {{ movingSingleName ? `Move "${movingSingleName}"` : `Move ${movingFileIds.length + movingFolderIds.length} items` }}
           </h3>
           <p class="text-sm share-modal-subtext">Choose a destination folder.</p>
         </div>
@@ -561,8 +552,37 @@
       <template #footer>
         <AppButton @click="closeMoveModal" variant="secondary" size="sm">Cancel</AppButton>
         <AppButton @click="confirmMove" :disabled="moving || moveLoading" size="sm">
-          {{ moving ? (pickerMode === 'copy' ? 'Copying…' : 'Moving…') : `${pickerVerb} Here` }}
+          {{ moving ? 'Moving…' : 'Move Here' }}
         </AppButton>
+      </template>
+    </AppModal>
+
+    <!-- Name conflicts found by a move -->
+    <AppModal
+      :show="pendingConflicts.length > 0"
+      title="Name conflict"
+      width="26rem"
+      @close="pendingConflicts = []"
+    >
+      <p class="text-sm share-modal-subtext mb-2">
+        The destination already has {{ pendingConflicts.length === 1 ? 'an item' : 'items' }} with the same
+        {{ pendingConflicts.length === 1 ? 'name' : 'names' }}:
+      </p>
+      <ul class="conflict-list text-sm mb-2">
+        <li v-for="item in pendingConflicts" :key="item.type + item.name">
+          {{ item.type === 'folder' ? '📁' : '📄' }} {{ item.name }}
+        </li>
+      </ul>
+      <p class="text-sm share-modal-muted">
+        Replacing moves the existing {{ pendingConflicts.length === 1 ? 'item' : 'items' }} to the trash, where
+        {{ pendingConflicts.length === 1 ? 'it' : 'they' }} can be restored.
+      </p>
+
+      <template #footer>
+        <AppButton variant="secondary" size="sm" @click="pendingConflicts = []">Cancel</AppButton>
+        <AppButton variant="secondary" size="sm" @click="resolveConflicts('skip')">Skip</AppButton>
+        <AppButton variant="secondary" size="sm" @click="resolveConflicts('replace')">Replace</AppButton>
+        <AppButton size="sm" @click="resolveConflicts('keep_both')">Keep both</AppButton>
       </template>
     </AppModal>
 
@@ -664,6 +684,7 @@ watch(
 type NameModalMode = 'create-folder' | 'rename-file' | 'rename-folder'
 const nameModalMode = ref<NameModalMode | null>(null)
 const nameModalValue = ref('')
+const nameModalError = ref('')
 const nameInputRef = ref<HTMLInputElement | null>(null)
 const renamingFile = ref<FolderItem | null>(null)
 const renamingFolder = ref<FolderItem | null>(null)
@@ -682,23 +703,34 @@ const nameModalConfirmLabel = computed(() => nameModalMode.value === 'create-fol
 function openCreateFolderModal() {
   nameModalMode.value = 'create-folder'
   nameModalValue.value = ''
+  nameModalError.value = ''
 }
 
 function openFileEditModal(file: FolderItem) {
   nameModalMode.value = 'rename-file'
   renamingFile.value = file
   nameModalValue.value = file.name
+  nameModalError.value = ''
 }
 
 function openFolderEditModal(folder: FolderItem) {
   nameModalMode.value = 'rename-folder'
   renamingFolder.value = folder
   nameModalValue.value = folder.name
+  nameModalError.value = ''
+}
+
+// nameFailureMessage explains why creating or renaming something to name
+// failed: a 409 means the folder already holds an item with that name.
+function nameFailureMessage(status: number, kind: string, name: string): string {
+  if (status === 409) return `A ${kind} named "${name}" already exists here.`
+  return `Could not save "${name}".`
 }
 
 function closeNameModal() {
   nameModalMode.value = null
   nameModalValue.value = ''
+  nameModalError.value = ''
   renamingFile.value = null
   renamingFolder.value = null
 }
@@ -725,9 +757,6 @@ const moveFolders = ref<FolderItem[]>([]);
 const moveBreadcrumbs = ref<Breadcrumb[]>([]);
 const moveLoading = ref(false);
 const moving = ref(false);
-// The destination picker serves both Move and Copy.
-const pickerMode = ref<'move' | 'copy'>('move');
-const pickerVerb = computed(() => (pickerMode.value === 'copy' ? 'Copy' : 'Move'));
 
 async function loadMoveFolder(folderId: string) {
   moveLoading.value = true;
@@ -744,15 +773,6 @@ async function loadMoveFolder(folderId: string) {
 }
 
 function openMoveModal(item: FolderItem) {
-  openPicker(item, 'move');
-}
-
-function openCopyModal(item: FolderItem) {
-  openPicker(item, 'copy');
-}
-
-function openPicker(item: FolderItem, mode: 'move' | 'copy') {
-  pickerMode.value = mode;
   if (item.type === 'folder') {
     movingFolderIds.value = [item.uuid];
     movingFileIds.value = [];
@@ -765,16 +785,7 @@ function openPicker(item: FolderItem, mode: 'move' | 'copy') {
 }
 
 function openBulkMoveModal() {
-  openBulkPicker('move');
-}
-
-function openBulkCopyModal() {
-  openBulkPicker('copy');
-}
-
-function openBulkPicker(mode: 'move' | 'copy') {
   if (selectedFiles.value.size === 0 && selectedFolders.value.size === 0) return;
-  pickerMode.value = mode;
   movingFileIds.value = Array.from(selectedFiles.value);
   movingFolderIds.value = Array.from(selectedFolders.value);
   movingSingleName.value = null;
@@ -789,25 +800,58 @@ function closeMoveModal() {
   moveBreadcrumbs.value = [];
 }
 
+// Names that clash with what the destination already holds. Moves (from the
+// "Move to…" picker or by drag and drop) are first tried with 'fail', which
+// changes nothing and reports the clashes, so the user can choose what to do
+// with them before anything happens.
+interface NameConflict {
+  type: string;
+  id?: string;
+  name: string;
+}
+type ConflictChoice = 'fail' | 'keep_both' | 'replace' | 'skip';
+interface PendingMove {
+  fileIds: string[];
+  folderIds: string[];
+  parent: string;
+}
+const pendingConflicts = ref<NameConflict[]>([]);
+// The move the conflict prompt is about, resent with the user's choice.
+let pendingMove: PendingMove | null = null;
+
 async function confirmMove() {
-  if (movingFileIds.value.length === 0 && movingFolderIds.value.length === 0) return;
+  await sendMove(
+    { fileIds: movingFileIds.value, folderIds: movingFolderIds.value, parent: moveFolderId.value },
+    'fail',
+  );
+}
+
+function resolveConflicts(choice: ConflictChoice) {
+  pendingConflicts.value = [];
+  if (pendingMove) sendMove(pendingMove, choice);
+}
+
+async function sendMove(move: PendingMove, conflict: ConflictChoice) {
+  if (move.fileIds.length === 0 && move.folderIds.length === 0) return;
   moving.value = true;
 
-  const isCopy = pickerMode.value === 'copy';
   const response = await api({
-    url: isCopy ? 'v1/files/bulk-copy' : 'v1/files/bulk-move',
-    method: isCopy ? 'POST' : 'PATCH',
-    json: {
-      fileIds: movingFileIds.value,
-      folderIds: movingFolderIds.value,
-      parent: moveFolderId.value,
-    },
+    url: 'v1/files/bulk-move',
+    method: 'PATCH',
+    json: { ...move, conflict },
   });
 
   moving.value = false;
 
+  if (response.status === 409 && Array.isArray(response.body?.conflicts)) {
+    pendingMove = move;
+    pendingConflicts.value = response.body.conflicts as NameConflict[];
+    return;
+  }
+  pendingMove = null;
+
   if (!response.ok) {
-    error.value = response.body?.error || `Failed to ${isCopy ? 'copy' : 'move'} selected items`;
+    error.value = response.body?.error || 'Failed to move selected items';
   }
 
   clearSelection();
@@ -901,24 +945,9 @@ async function moveDraggedItems(parent: string) {
   const fileIds = draggedFileIds.value;
   const folderIds = draggedFolderIds.value;
   onItemDragEnd();
-  if (fileIds.length === 0 && folderIds.length === 0) return;
   if (parent === currentFolderId.value) return;
 
-  moving.value = true;
-  const response = await api({
-    url: 'v1/files/bulk-move',
-    method: 'PATCH',
-    json: { fileIds, folderIds, parent },
-  });
-  moving.value = false;
-
-  if (!response.ok) {
-    error.value = response.body?.error || 'Failed to move items';
-    return;
-  }
-
-  clearSelection();
-  refreshCurrentList();
+  await sendMove({ fileIds, folderIds, parent }, 'fail');
 }
 
 // ----- Share State -----
@@ -1219,7 +1248,7 @@ async function bulkDelete() {
 async function createFolder() {
   const folderId = currentFolderId.value
 
-  await api({
+  const response = await api({
     url: "v1/folder",
     method: "POST",
     json: {
@@ -1227,6 +1256,11 @@ async function createFolder() {
       parent: folderId,
     }
   });
+
+  if (!response.ok) {
+    nameModalError.value = nameFailureMessage(response.status, 'folder', nameModalValue.value);
+    return;
+  }
 
   refreshCurrentList();
   closeNameModal();
@@ -1556,7 +1590,7 @@ async function saveFileName() {
     renamingFile.value.name = nameModalValue.value
     closeNameModal()
   } else {
-    console.error("Failed to rename file", response)
+    nameModalError.value = nameFailureMessage(response.status, 'file', nameModalValue.value)
   }
 }
 
@@ -1572,7 +1606,7 @@ async function saveFolderName() {
     renamingFolder.value.name = nameModalValue.value
     closeNameModal()
   } else {
-    console.error("Failed to rename folder", response)
+    nameModalError.value = nameFailureMessage(response.status, 'folder', nameModalValue.value)
   }
 }
 
@@ -2025,6 +2059,13 @@ onUnmounted(() => {
 .share-link-row {
   background-color: var(--gray);
   border: 1px solid var(--gray-4);
+}
+
+.conflict-list {
+  max-height: 10rem;
+  overflow-y: auto;
+  padding-left: 0.25rem;
+  list-style: none;
 }
 
 .move-picker-breadcrumbs {

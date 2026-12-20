@@ -55,8 +55,11 @@ type UploadSession struct {
 	Parent        string
 	TotalSize     int64
 	BytesReceived int64
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Conflict is what to do if the destination holds a file with the same
+	// name when the upload completes.
+	Conflict  sdk.ConflictStrategy
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // ErrUploadExceedsQuota is returned by CreateUploadSession when the upload
@@ -77,7 +80,10 @@ var ErrTooManyUploadSessions = errors.New("too many uploads in progress")
 // ErrUploadExceedsQuota when this upload doesn't fit. An uploader may have at
 // most maxOpen sessions (ErrTooManyUploadSessions), which also bounds the disk
 // unfinished uploads can use for an owner with no quota.
-func CreateUploadSession(uploaderID, ownerID int64, name, extension, parent string, totalSize int64, maxOpen int) (*UploadSession, error) {
+//
+// conflict is what to do if parent already holds a file named name once the
+// upload completes; "" means sdk.ConflictKeepBoth.
+func CreateUploadSession(uploaderID, ownerID int64, name, extension, parent string, totalSize int64, conflict sdk.ConflictStrategy, maxOpen int) (*UploadSession, error) {
 	tx, err := DB.Beginx()
 	if err != nil {
 		return nil, fmt.Errorf("unable to create upload session (uploaderID '%d'): %w", uploaderID, err)
@@ -135,6 +141,9 @@ func CreateUploadSession(uploaderID, ownerID int64, name, extension, parent stri
 		}
 	}
 
+	if conflict == "" {
+		conflict = sdk.ConflictKeepBoth
+	}
 	s := UploadSession{
 		ID:        uuid.NewString(),
 		UserID:    uploaderID,
@@ -142,12 +151,13 @@ func CreateUploadSession(uploaderID, ownerID int64, name, extension, parent stri
 		Extension: extension,
 		Parent:    parent,
 		TotalSize: totalSize,
+		Conflict:  conflict,
 	}
 	err = tx.QueryRow(`
-		INSERT INTO upload_sessions (id, user_id, owner_id, name, extension, parent, total_size)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO upload_sessions (id, user_id, owner_id, name, extension, parent, total_size, conflict)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING created_at, updated_at
-	`, s.ID, uploaderID, ownerID, name, extension, parent, totalSize).Scan(&s.CreatedAt, &s.UpdatedAt)
+	`, s.ID, uploaderID, ownerID, name, extension, parent, totalSize, conflict).Scan(&s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create upload session (uploaderID '%d', name '%s', extension '%s', parent '%s'): %w", uploaderID, name, extension, parent, err)
 	}
@@ -161,9 +171,9 @@ func CreateUploadSession(uploaderID, ownerID int64, name, extension, parent stri
 func GetUploadSession(id string, userID int64) (*UploadSession, error) {
 	var s UploadSession
 	err := DB.QueryRow(`
-		SELECT id, user_id, name, extension, parent, total_size, bytes_received, created_at, updated_at
+		SELECT id, user_id, name, extension, parent, total_size, bytes_received, conflict, created_at, updated_at
 		FROM upload_sessions WHERE id=$1 AND user_id=$2
-	`, id, userID).Scan(&s.ID, &s.UserID, &s.Name, &s.Extension, &s.Parent, &s.TotalSize, &s.BytesReceived, &s.CreatedAt, &s.UpdatedAt)
+	`, id, userID).Scan(&s.ID, &s.UserID, &s.Name, &s.Extension, &s.Parent, &s.TotalSize, &s.BytesReceived, &s.Conflict, &s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get upload session (id '%s'): %w", id, err)
 	}
@@ -240,9 +250,13 @@ func RecordUploadChunk(id string, userID int64, start, end int64) (int64, error)
 // file twice), re-checks that every byte arrived and that file.CreatedBy's
 // quota still has room (usage may have grown since the upload began), inserts
 // the file, applies its size to the owner's usage and deletes the session.
-// Returns sql.ErrNoRows if the session is gone, ErrUploadIncomplete or
-// ErrQuotaExceeded as described.
-func CompleteUploadSession(id string, userID int64, file *sdk.File) error {
+// If the destination already holds a file named file.Name, conflict decides
+// what happens: sdk.ConflictReplace trashes it first, sdk.ConflictFail returns
+// a *NameConflictError and leaves the session in place, and anything else
+// gives the new file a unique name. Returns sql.ErrNoRows if the session is
+// gone, ErrUploadIncomplete or ErrQuotaExceeded as described, and
+// ErrReplaceForbidden if a replace would trash something userID may not delete.
+func CompleteUploadSession(id string, userID int64, file *sdk.File, conflict sdk.ConflictStrategy) error {
 	tx, err := DB.Beginx()
 	if err != nil {
 		return err
@@ -269,6 +283,12 @@ func CompleteUploadSession(id string, userID int64, file *sdk.File) error {
 	}
 	if quota != 0 && used+file.FileSize > quota {
 		return ErrQuotaExceeded
+	}
+
+	if conflict == sdk.ConflictReplace || conflict == sdk.ConflictFail {
+		if err := settleUploadName(tx, file, userID, conflict); err != nil {
+			return err
+		}
 	}
 
 	if err := createFileTx(tx, file); err != nil {

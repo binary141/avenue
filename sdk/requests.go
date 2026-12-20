@@ -78,6 +78,28 @@ type ResetPasswordRequest struct {
 	NewPassword string `json:"newPassword" binding:"required,min=8,max=128"`
 }
 
+// ConflictStrategy says what to do when an item arrives in a folder that
+// already holds an item of the same kind (file or folder) with the same name.
+// Files and folders don't conflict with each other.
+type ConflictStrategy string
+
+const (
+	// ConflictKeepBoth keeps the existing item and gives the new one the next
+	// free name, "name (1)", "name (2)" and so on. It is the default.
+	ConflictKeepBoth ConflictStrategy = "keep_both"
+	// ConflictReplace moves the existing item to the trash and gives the new
+	// one its name. The existing item can be restored from the trash.
+	ConflictReplace ConflictStrategy = "replace"
+	// ConflictSkip leaves the clashing item out and carries on with the rest.
+	// The response lists what was skipped. Uploads, which carry one file, don't
+	// accept it.
+	ConflictSkip ConflictStrategy = "skip"
+	// ConflictFail refuses the whole request with 409 and a list of the
+	// clashing names, changing nothing. Use it to find out about conflicts
+	// before asking the user what to do.
+	ConflictFail ConflictStrategy = "fail"
+)
+
 // CreateFolderRequest names a new folder. Folder names become zip entry names
 // and path components, so "/" and the dot names are rejected.
 type CreateFolderRequest struct {
@@ -85,8 +107,12 @@ type CreateFolderRequest struct {
 	Parent string `json:"parent"`
 }
 
+// MoveFileRequest moves a file into Parent ("" for the root). Conflict says
+// what to do if Parent already holds a file with the same name; it defaults to
+// ConflictKeepBoth.
 type MoveFileRequest struct {
-	Parent string `json:"parent"`
+	Parent   string           `json:"parent"`
+	Conflict ConflictStrategy `json:"conflict,omitempty" binding:"omitempty,oneof=keep_both replace skip fail"`
 }
 
 type BulkDeleteRequest struct {
@@ -99,27 +125,22 @@ type BulkRestoreRequest struct {
 	FolderIDs []string `json:"folderIds"`
 }
 
+// BulkMoveRequest moves files and folders into Parent ("" for the root).
+// Conflict says what to do with items whose name is already taken in Parent; it
+// defaults to ConflictKeepBoth. Items already in Parent stay where they are and
+// never conflict with themselves.
 type BulkMoveRequest struct {
-	FileIDs   []string `json:"fileIds"`
-	FolderIDs []string `json:"folderIds"`
-	Parent    string   `json:"parent"`
+	FileIDs   []string         `json:"fileIds"`
+	FolderIDs []string         `json:"folderIds"`
+	Parent    string           `json:"parent"`
+	Conflict  ConflictStrategy `json:"conflict,omitempty" binding:"omitempty,oneof=keep_both replace skip fail"`
 }
 
-// BulkCopyRequest copies files and folders into Parent (a folder UUID, or ""
-// for the caller's root). A folder is copied with everything inside it. The
-// copies get new IDs and don't carry over share links or user shares. At least
-// one of FileIDs and FolderIDs is required.
-//
-// The max in each binding tag is MaxBulkCopyIDs; struct tags can't reference
-// constants, so keep them in sync.
-type BulkCopyRequest struct {
-	FileIDs   []string `json:"fileIds" binding:"required_without=FolderIDs,max=500,dive,uuid"`
-	FolderIDs []string `json:"folderIds" binding:"required_without=FileIDs,max=500,dive,uuid"`
-	Parent    string   `json:"parent"`
+// UploadFileQuery holds the query parameters of the single-request upload
+// (POST /v1/file). Conflict defaults to ConflictKeepBoth.
+type UploadFileQuery struct {
+	Conflict ConflictStrategy `form:"conflict" binding:"omitempty,oneof=keep_both replace fail"`
 }
-
-// MaxBulkCopyIDs caps how many files or folders one copy request may name.
-const MaxBulkCopyIDs = 500
 
 // DownloadFilesZipRequest selects what to bundle into a zip download. Either
 // FileIDs or a single-entry FolderIDs may be set, but not both — a folder

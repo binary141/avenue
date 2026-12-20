@@ -82,6 +82,8 @@ type APIError struct {
 	StatusCode int    `json:"-"`
 	Message    string `json:"message"`
 	Error_     string `json:"error"`
+	// Conflicts is set on a 409 caused by name conflicts.
+	Conflicts []ConflictItem `json:"conflicts,omitempty"`
 }
 
 func (e *APIError) Error() string {

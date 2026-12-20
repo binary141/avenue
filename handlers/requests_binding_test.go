@@ -102,13 +102,14 @@ func TestRequestBindingTags(t *testing.T) {
 		{name: "zip request at the id limit", req: &sdk.DownloadFilesZipRequest{FileIDs: repeatUUID(sdk.MaxZipDownloadIDs)}},
 		{name: "zip request over the id limit", req: &sdk.DownloadFilesZipRequest{FileIDs: repeatUUID(sdk.MaxZipDownloadIDs + 1)}, wantErr: true},
 
-		{name: "copy request ok", req: &sdk.BulkCopyRequest{FileIDs: []string{"11111111-1111-4111-8111-111111111111"}, Parent: "p"}},
-		{name: "copy request empty", req: &sdk.BulkCopyRequest{}, wantErr: true},
-		{name: "copy request folder only", req: &sdk.BulkCopyRequest{FolderIDs: []string{"11111111-1111-4111-8111-111111111111"}}},
-		{name: "copy request non uuid file id", req: &sdk.BulkCopyRequest{FileIDs: []string{"nope"}}, wantErr: true},
-		{name: "copy request non uuid folder id", req: &sdk.BulkCopyRequest{FolderIDs: []string{"nope"}}, wantErr: true},
-		{name: "copy request at the id limit", req: &sdk.BulkCopyRequest{FileIDs: repeatUUID(sdk.MaxBulkCopyIDs)}},
-		{name: "copy request over the id limit", req: &sdk.BulkCopyRequest{FileIDs: repeatUUID(sdk.MaxBulkCopyIDs + 1)}, wantErr: true},
+		{name: "move request with a strategy", req: &sdk.BulkMoveRequest{Conflict: sdk.ConflictSkip}},
+		{name: "move request with an unknown strategy", req: &sdk.BulkMoveRequest{Conflict: "overwrite"}, wantErr: true},
+		{name: "move file request with a strategy", req: &sdk.MoveFileRequest{Conflict: sdk.ConflictReplace}},
+		{name: "move file request with an unknown strategy", req: &sdk.MoveFileRequest{Conflict: "overwrite"}, wantErr: true},
+		{name: "init upload with replace", req: &sdk.InitUploadRequest{Name: "a", Size: 1, Conflict: sdk.ConflictReplace}},
+		{name: "init upload can't skip", req: &sdk.InitUploadRequest{Name: "a", Size: 1, Conflict: sdk.ConflictSkip}, wantErr: true},
+		{name: "upload query with fail", req: &sdk.UploadFileQuery{Conflict: sdk.ConflictFail}},
+		{name: "upload query can't skip", req: &sdk.UploadFileQuery{Conflict: sdk.ConflictSkip}, wantErr: true},
 	}
 
 	for _, tt := range tests {

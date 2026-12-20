@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -443,4 +444,27 @@ func TestRawRequest(t *testing.T) {
 			t.Fatal("expected request construction error")
 		}
 	})
+}
+
+// A 409 caused by name conflicts carries the clashing items, so a client can
+// show them and retry with a strategy.
+func TestAPIErrorCarriesConflicts(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"message":"name conflict","error":"1 item(s) clash","conflicts":[{"type":"file","id":"f-1","name":"a.txt"}]}`))
+	}))
+	defer srv.Close()
+
+	_, err := NewClient(srv.URL).BulkMove(http.Header{}, BulkMoveRequest{FileIDs: []string{"f-1"}, Conflict: ConflictFail})
+
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusConflict {
+		t.Fatalf("error = %v, want a 409 *APIError", err)
+	}
+	want := []ConflictItem{{Type: "file", ID: "f-1", Name: "a.txt"}}
+	if !reflect.DeepEqual(apiErr.Conflicts, want) {
+		t.Fatalf("Conflicts = %+v, want %+v", apiErr.Conflicts, want)
+	}
 }

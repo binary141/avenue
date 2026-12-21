@@ -158,11 +158,26 @@ func DeleteOtherSessions(userID int64, exceptToken string) error {
 	return nil
 }
 
-// DeleteSessionsForUser removes all sessions for the given user.
-func DeleteSessionsForUser(userID int64) error {
-	_, err := DB.Exec(`DELETE FROM sessions WHERE user_id=$1`, userID)
+// SignOutEverywhere removes every session and API token of the given user,
+// for account changes (disabling, deleting, a password reset) that must cut
+// off all of the user's access.
+func SignOutEverywhere(userID int64) error {
+	tx, err := DB.Begin()
 	if err != nil {
-		return fmt.Errorf("unable to delete sessions for user (userID '%d'): %w", userID, err)
+		return fmt.Errorf("unable to sign out user everywhere (userID '%d'): %w", userID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, statement := range []string{
+		`DELETE FROM sessions WHERE user_id=$1`,
+		`DELETE FROM api_tokens WHERE user_id=$1`,
+	} {
+		if _, err := tx.Exec(statement, userID); err != nil {
+			return fmt.Errorf("unable to sign out user everywhere (userID '%d', statement '%s'): %w", userID, statement, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("unable to sign out user everywhere (userID '%d'): %w", userID, err)
 	}
 	return nil
 }

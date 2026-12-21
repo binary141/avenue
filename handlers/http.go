@@ -166,34 +166,53 @@ func extractSessionToken(authHeader string) (string, bool) {
 	return parts[1], true
 }
 
-// requestSessionToken resolves the session token for a request: the
-// Authorization header takes priority for non-browser API clients, falling
-// back to the HttpOnly session cookie the browser attaches automatically. The
-// cookie is what the SPA itself relies on — it never has JS-readable access
-// to the raw token. A token is never taken from the URL, where it would end
-// up in proxy and access logs and browser history; clients that can only
-// download by navigating to a URL use a download link instead.
-func requestSessionToken(c *gin.Context) (string, bool) {
+// credential is the token a request authenticates with: a session token, or
+// a personal access token (one starting with sdk.APITokenPrefix).
+type credential struct {
+	token      string
+	isAPIToken bool
+}
+
+// requestCredential resolves the credential for a request: the Authorization
+// header takes priority for non-browser API clients, falling back to the
+// HttpOnly session cookie the browser attaches automatically. The cookie is
+// what the SPA itself relies on — it never has JS-readable access to the raw
+// token. A token is never taken from the URL, where it would end up in proxy
+// and access logs and browser history; clients that can only download by
+// navigating to a URL use a download link instead. API tokens are only
+// accepted from the header: nothing ever sets one as a cookie.
+func requestCredential(c *gin.Context) (credential, bool) {
 	if token, ok := extractSessionToken(c.GetHeader(authHeader)); ok {
-		return token, true
+		return credential{token: token, isAPIToken: strings.HasPrefix(token, sdk.APITokenPrefix)}, true
 	}
 
 	if token, err := c.Cookie(string(shared.SESSIONCOOKIENAME)); err == nil && token != "" {
-		return token, true
+		return credential{token: token}, true
 	}
 
-	return "", false
+	return credential{}, false
+}
+
+// credentialUserID returns the user a credential belongs to, if it is valid.
+// It doesn't check that the user may still sign in; checkSession does that.
+func credentialUserID(cred credential) (int64, bool, error) {
+	if cred.isAPIToken {
+		_, userID, valid, err := db.LookUpAPIToken(cred.token)
+		return userID, valid, err
+	}
+	session, valid, err := db.IsValidSession(cred.token)
+	return session.UserId, valid, err
 }
 
 // getAuthenticatedUserID extracts the user ID from a token without requiring
 // the session middleware, for public routes that behave differently for a
 // signed-in visitor. Returns (userID, true) if valid, (0, false) if not.
 func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
-	token, ok := requestSessionToken(c)
+	cred, ok := requestCredential(c)
 	if !ok {
 		return 0, false
 	}
-	session, valid, err := db.IsValidSession(token)
+	userID, valid, err := credentialUserID(cred)
 	if err != nil {
 		logger.Errorf("getAuthenticatedUserID: %v", err)
 		return 0, false
@@ -201,7 +220,7 @@ func (s *Server) getAuthenticatedUserID(c *gin.Context) (int64, bool) {
 	if !valid {
 		return 0, false
 	}
-	return session.UserId, true
+	return userID, true
 }
 
 // isAuthenticated reports whether the request carries a valid session,
@@ -214,7 +233,7 @@ func (s *Server) isAuthenticated(c *gin.Context) bool {
 // checkSession is the middleware that authenticates a request and refreshes
 // its rolling session.
 func (s *Server) checkSession(c *gin.Context) {
-	token, ok := requestSessionToken(c)
+	cred, ok := requestCredential(c)
 	if !ok {
 		if c.GetHeader(authHeader) != "" {
 			logger.Warnf("checkSession: malformed Authorization header")
@@ -222,6 +241,11 @@ func (s *Server) checkSession(c *gin.Context) {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
+	if cred.isAPIToken {
+		s.checkAPIToken(c, cred.token)
+		return
+	}
+	token := cred.token
 
 	session, valid, err := db.IsValidSession(token)
 	if err != nil {
@@ -260,6 +284,49 @@ func (s *Server) checkSession(c *gin.Context) {
 
 	c.Request = c.Request.WithContext(newCtx)
 
+	c.Next()
+}
+
+// checkAPIToken is checkSession for a request made with a personal access
+// token. Tokens don't roll or set cookies, and the request context carries no
+// session id, so sessionRequired can turn such requests away.
+func (s *Server) checkAPIToken(c *gin.Context, token string) {
+	tokenID, userID, valid, err := db.LookUpAPIToken(token)
+	if err != nil {
+		respond(c, http.StatusInternalServerError, "", err)
+		return
+	}
+	if !valid {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+
+	user, err := db.GetUserByID(userID)
+	if err != nil || !user.CanLogin {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+
+	// Last-used is informational, so failing to record it doesn't fail the
+	// request.
+	if err := db.TouchAPIToken(tokenID, c.ClientIP()); err != nil {
+		logger.Warnf("checkAPIToken: %v", err)
+	}
+
+	ctx := context.WithValue(c.Request.Context(), shared.USERCOOKIENAME, userID)
+	c.Request = c.Request.WithContext(ctx)
+
+	c.Next()
+}
+
+// sessionRequired turns away requests authenticated with an API token from
+// routes that manage the account's credentials (sessions, password, API
+// tokens), so a leaked token can't mint more tokens or lock the owner out.
+func (s *Server) sessionRequired(c *gin.Context) {
+	if _, err := shared.GetSessionIDFromContext(c.Request.Context()); err != nil {
+		respond(c, http.StatusForbidden, "", errors.New("this action needs a signed-in session; API tokens can't be used for it"))
+		return
+	}
 	c.Next()
 }
 
@@ -449,7 +516,7 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.POST("/trash/empty", s.EmptyTrash)
 
 	// --- users routes --- //
-	securedRouterV1.POST("/logout", s.Logout)
+	securedRouterV1.POST("/logout", s.sessionRequired, s.Logout)
 	securedRouterV1.GET("/user/profile", s.GetProfile)
 	securedRouterV1.GET("/users", s.adminRequired, s.GetUsers)
 	securedRouterV1.GET("/users/deleted", s.adminRequired, s.GetDeletedUsers)
@@ -458,12 +525,18 @@ func (s *Server) SetupRoutes() {
 	securedRouterV1.POST("/user", s.adminRequired, s.CreateUser)
 	securedRouterV1.PUT("/user/profile", s.UpdateProfile)
 	securedRouterV1.PATCH("/user/:userID", s.UpdateProfile)
-	securedRouterV1.PATCH("/user/password", s.UpdatePassword)
+	securedRouterV1.PATCH("/user/password", s.sessionRequired, s.UpdatePassword)
 	securedRouterV1.POST("/user/:userID/send-reset-email", s.adminRequired, s.AdminSendPasswordReset)
 	securedRouterV1.POST("/user/:userID/restore", s.adminRequired, s.RestoreUser)
-	securedRouterV1.GET("/user/sessions", s.ListSessions)
-	securedRouterV1.DELETE("/user/sessions/:sessionID", s.RevokeSession)
-	securedRouterV1.DELETE("/user/sessions", s.RevokeOtherSessions)
+
+	// Managing credentials needs a signed-in session (see sessionRequired).
+	credentialRoutes := securedRouterV1.Group("/user", s.sessionRequired)
+	credentialRoutes.GET("/sessions", s.ListSessions)
+	credentialRoutes.DELETE("/sessions/:sessionID", s.RevokeSession)
+	credentialRoutes.DELETE("/sessions", s.RevokeOtherSessions)
+	credentialRoutes.GET("/tokens", s.ListAPITokens)
+	credentialRoutes.POST("/tokens", s.CreateAPIToken)
+	credentialRoutes.DELETE("/tokens/:tokenID", s.RevokeAPIToken)
 }
 
 func (s *Server) Run(address string) error {

@@ -140,7 +140,7 @@ func (s *Server) ResetPassword(c *gin.Context) {
 		return
 	}
 
-	if err := db.DeleteSessionsForUser(userID); err != nil {
+	if err := db.SignOutEverywhere(userID); err != nil {
 		logger.Errorf("revoke sessions after password reset: %v", err)
 	}
 

@@ -32,6 +32,7 @@ Avenue is a self-hosted file storage and sharing service. Teams and individuals 
 
 **Accounts and security**
 - Sign in with email and password, and manage active sessions (view them and sign out of individual or all other sessions).
+- Create personal access tokens for scripts and the CLI, optionally with an expiry, and revoke them from the API Tokens page. Send one as `Authorization: Token avt_...`. A token can do anything its owner can, except manage tokens, sessions, or the password, which need a signed-in session. A token is shown only once when it's created, and the server stores only its hash. Changing or resetting the password, or an admin disabling or deleting the account, revokes all of the account's tokens.
 - Change your own password from the profile page. You must enter your current password, and your other sessions are signed out.
 - Reset a forgotten password by email. Admins can also send password reset emails to users.
 - Self-registration is available if enabled; otherwise accounts are created by an administrator.

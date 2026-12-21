@@ -87,6 +87,15 @@ func sweepSessions() {
 	if removed > 0 {
 		logger.Infof("session sweeper: removed %d expired download link(s)", removed)
 	}
+
+	removed, err = db.DeleteExpiredAPITokens()
+	if err != nil {
+		logger.Errorf("session sweeper: delete expired api tokens: %v", err)
+		return
+	}
+	if removed > 0 {
+		logger.Infof("session sweeper: removed %d expired api token(s)", removed)
+	}
 }
 
 func sweep(fs afero.Fs, retention time.Duration) {

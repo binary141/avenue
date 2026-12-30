@@ -116,7 +116,8 @@
         Showing {{ currentPageCount }} of {{ totalItemsCount }} items
       </p>
 
-      <div class="toolbar-controls flex items-center gap-2">
+      <!-- ml-auto keeps the controls right-aligned when "Select all" and the count are hidden. -->
+      <div class="toolbar-controls ml-auto flex items-center gap-2">
         <div class="search-input-wrap">
           <input
             v-model="searchQuery"
